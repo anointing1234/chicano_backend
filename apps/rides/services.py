@@ -24,6 +24,7 @@ from .models import (ACTIVE_STATUSES, PROVIDER_BUSY_STATUSES, CancelledBy, Offer
 
 # from-status -> allowed to-statuses
 TRANSITIONS = {
+    RideStatus.AWAITING_PAYMENT: {RideStatus.SEARCHING, RideStatus.CANCELLED},   # transfer trips: dispatch only after the money arrives
     RideStatus.SCHEDULED: {RideStatus.SEARCHING, RideStatus.CANCELLED},
     RideStatus.SEARCHING: {RideStatus.ACCEPTED, RideStatus.CANCELLED, RideStatus.NO_PROVIDER},
     RideStatus.ACCEPTED: {RideStatus.ARRIVED, RideStatus.CANCELLED, RideStatus.SEARCHING},   # SEARCHING = provider dropped it
@@ -80,8 +81,15 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
         package_fields = package_from_request(package, pickup_note)
     if Ride.objects.filter(customer=customer, status__in=ACTIVE_STATUSES).exists():
         raise Conflict("active_ride_exists", "You already have a ride in progress.")
-    if payment_method == "card" and not card:
-        raise ApiError("card_required", "Choose a saved card or pay with cash.", details={"payment_method_id": ["Required for card payments."]})
+    if payment_method == "card":
+        raise ApiError("method_not_supported", "Card payments are no longer available. Pay with cash, bank transfer or your wallet.",
+                       details={"payment_method": ["Use cash, transfer or wallet."]})
+    if payment_method == "transfer":
+        from apps.payments.paystack import paystack_enabled
+        if not paystack_enabled():
+            raise ApiError("transfer_unavailable", "Bank transfer isn't available yet. Choose cash or wallet.")
+        if scheduled_for:
+            raise ApiError("transfer_not_for_scheduled", "Scheduled trips can be paid in cash or from your wallet.")
     if payment_method == "wallet":
         from apps.payments.services import ensure_wallet
         balance = ensure_wallet(customer).balance_amount
@@ -89,9 +97,13 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
             raise ApiError("insufficient_wallet", "Your wallet balance is too low for this ride.", status_code=402,
                            details={"balance_amount": balance, "required_amount": quote.total_amount})
 
+    if payment_method == "transfer":
+        first_status = RideStatus.AWAITING_PAYMENT     # nobody is dispatched before the money is in escrow
+    else:
+        first_status = RideStatus.SCHEDULED if scheduled_for else RideStatus.SEARCHING
     ride = Ride.objects.create(
         customer=customer, service=quote.ride_type.service, ride_type=quote.ride_type, quote=quote,
-        status=RideStatus.SCHEDULED if scheduled_for else RideStatus.SEARCHING,
+        status=first_status,
         pickup_lat=quote.pickup_lat, pickup_lng=quote.pickup_lng, pickup_address=pickup_address, pickup_note=pickup_note,
         dropoff_lat=quote.dropoff_lat, dropoff_lng=quote.dropoff_lng, dropoff_address=dropoff_address,
         scheduled_for=scheduled_for, distance_m=quote.distance_m, duration_s=quote.duration_s,
@@ -105,9 +117,45 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
     quote.save(update_fields=["used_at", "updated_at"])
     RideEvent.objects.create(ride=ride, event="requested", actor=customer,
                              data={"quote_id": str(quote.id), "total_amount": quote.total_amount, "payment_method": payment_method})
+    if ride.status == RideStatus.AWAITING_PAYMENT:
+        from apps.payments.psp import create_escrow
+        create_escrow(ride)        # Paystack one-time account; if Paystack fails, the whole booking is undone
     if ride.status == RideStatus.SEARCHING:
         dispatch.offer_next(ride)   # inside the same transaction: deterministic, test-friendly
     return ride
+
+
+@transaction.atomic
+def start_after_payment(ride: Ride) -> Ride:
+    """Transfer trip: the money is in escrow (Paystack webhook, re-queried). Now find a driver/rider."""
+    ride = Ride.objects.select_for_update().get(pk=ride.pk)
+    _transition(ride, RideStatus.SEARCHING, None, "payment_received")
+    ride.payment_status = "paid"
+    ride.save()
+    _customer_notify(ride, "Payment received", "Your transfer arrived. Finding you a rider now." if _is_delivery(ride)
+                     else "Your transfer arrived. Finding you a driver now.")
+    dispatch.offer_next(ride)
+    return ride
+
+
+@transaction.atomic
+def cancel_unpaid_transfer_ride(ride: Ride, reason: str) -> Ride:
+    """The transfer never arrived before the account expired."""
+    ride = Ride.objects.select_for_update().get(pk=ride.pk)
+    if ride.status != RideStatus.AWAITING_PAYMENT:
+        return ride
+    _transition(ride, RideStatus.CANCELLED, None, "payment_not_received", reason=reason)
+    ride.cancelled_at, ride.cancelled_by, ride.cancel_reason = timezone.now(), CancelledBy.SYSTEM, reason
+    ride.save()
+    _customer_notify(ride, f"{_job(ride).capitalize()} cancelled", "We didn't receive your transfer in time. If you sent it, it will come back to you.")
+    return ride
+
+
+def _refund_transfer_if_any(ride: Ride, reason: str = "") -> None:
+    """A transfer trip ended without a trip: money that arrived goes back to the customer's wallet."""
+    if ride.payment_method == "transfer":
+        from apps.payments.psp import refund_escrow_to_wallet
+        refund_escrow_to_wallet(ride, reason)
 
 
 def cancellation_fee_if_cancelled_now(ride: Ride) -> int:
@@ -133,6 +181,11 @@ def cancel_by_customer(ride: Ride, reason: str = "") -> Ride:
     if fee:
         from apps.payments.services import charge_cancellation_fee
         charge_cancellation_fee(ride)
+<<<<<<< HEAD
+=======
+    else:
+        _refund_transfer_if_any(ride)
+>>>>>>> 2c55045 (commited)
     _provider_notify(ride, f"{_job(ride).capitalize()} cancelled", f"The customer cancelled this {_job(ride)}.")
     return ride
 
@@ -143,6 +196,8 @@ def accept_offer(offer: RideOffer) -> Ride:
     offer = RideOffer.objects.select_for_update().select_related("ride", "provider").get(pk=offer.pk)
     if offer.status != OfferStatus.SENT or offer.expires_at < timezone.now():
         raise Conflict("offer_expired", "This request is no longer available.", details={"offer_status": offer.status})
+    from apps.payments.psp import check_debt_limit
+    check_debt_limit(offer.provider)
     ride = Ride.objects.select_for_update().get(pk=offer.ride_id)
     _transition(ride, RideStatus.ACCEPTED, offer.provider.user, provider_id=offer.provider_id)
     offer.status, offer.responded_at = OfferStatus.ACCEPTED, timezone.now()
@@ -229,6 +284,8 @@ def complete(ride: Ride) -> Ride:
     ride = Ride.objects.select_for_update().get(pk=ride.pk)
     _transition(ride, RideStatus.COMPLETED, ride.provider.user)
     ride.completed_at = timezone.now()
+    if ride.payment_method == "transfer":
+        ride.wait_charge_amount = 0     # the customer paid the agreed amount in advance; nothing can be added after
     ride.gross_amount += ride.wait_charge_amount
     ride.total_amount = ride.gross_amount - ride.discount_amount
     ride.save()
@@ -339,6 +396,10 @@ def cancel_by_staff(ride: Ride, staff_user, reason: str) -> Ride:
     ride.needs_manual_dispatch = False
     ride.save()
     RideOffer.objects.filter(ride=ride, status=OfferStatus.SENT).update(status=OfferStatus.WITHDRAWN)
+<<<<<<< HEAD
+=======
+    _refund_transfer_if_any(ride, "Cancelled by our team: your transfer is back in your wallet")
+>>>>>>> 2c55045 (commited)
     job = _job(ride)
     _customer_notify(ride, f"{job.capitalize()} cancelled", f"Our team cancelled this {job}. You won't be charged.")
     _provider_notify(ride, f"{job.capitalize()} cancelled", f"Our team cancelled this {job}.")

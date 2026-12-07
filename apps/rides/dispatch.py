@@ -149,6 +149,10 @@ def give_up_old_searches() -> int:
         ride.needs_manual_dispatch = False
         ride.save(update_fields=["status", "needs_manual_dispatch", "updated_at"])
         RideEvent.objects.create(ride=ride, event="no_provider")
+        if ride.payment_method == "transfer":
+            from apps.payments.psp import refund_escrow_to_wallet
+            with transaction.atomic():
+                refund_escrow_to_wallet(ride, "No driver or rider was free: your transfer is back in your wallet")
         from apps.support.services import notify
         notify(ride.customer, "No riders available" if ride.service == "bike" else "No drivers available",
                "We couldn't find anyone nearby. Please try again.",

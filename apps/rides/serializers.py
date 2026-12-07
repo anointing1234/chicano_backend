@@ -63,7 +63,10 @@ class PackageSerializer(serializers.Serializer):
 
 class RideRequestSerializer(serializers.Serializer):
     quote_id = serializers.UUIDField(help_text="From POST /rides/estimate/ (valid 10 minutes).")
-    payment_method = serializers.ChoiceField(choices=PaymentMethodKind.choices)
+    payment_method = serializers.ChoiceField(choices=PaymentMethodKind.choices,
+                                             help_text="cash | wallet | transfer (Paystack, held by Chicano until the trip ends). card: 400 method_not_supported.")
+    pricing_mode = serializers.ChoiceField(choices=[("fixed", "Fixed price"), ("negotiated", "Name your price")], required=False, default="fixed")
+    offer_amount = serializers.IntegerField(required=False, allow_null=True, help_text="Name your price (later phase): ignored for now.")
     payment_method_id = serializers.UUIDField(required=False, allow_null=True, help_text="Saved card id when payment_method=card.")
     pickup_address = serializers.CharField(max_length=255)
     dropoff_address = serializers.CharField(max_length=255)
@@ -110,6 +113,9 @@ class RideSerializer(serializers.ModelSerializer):
     package = serializers.SerializerMethodField(help_text="Bike deliveries: the package and recipient. Null for cars.")
     share_url = serializers.SerializerMethodField()
     my_rating = serializers.SerializerMethodField()
+    agreed_amount = serializers.SerializerMethodField(help_text="Name your price (later phase): always null for now.")
+    escrow_status = serializers.SerializerMethodField(help_text="Transfer trips: awaiting_payment | funded | expired | rejected | refunded | released | cancelled.")
+    identity_revealed = serializers.SerializerMethodField(help_text="False only on Name your price trips before both sides agree.")
 
     class Meta:
         model = Ride
@@ -117,9 +123,22 @@ class RideSerializer(serializers.ModelSerializer):
                   "dropoff_lat", "dropoff_lng", "dropoff_address", "stops", "scheduled_for",
                   "distance_m", "duration_s", "gross_amount", "discount_amount", "wait_charge_amount", "total_amount", "tip_amount",
                   "cancellation_fee_amount", "refunded_amount", "payment_method", "payment_status",
+                  "pricing_mode", "agreed_amount", "escrow_status", "identity_revealed",
                   "provider", "vehicle", "provider_location", "eta_to_pickup_seconds", "requires_helmet",
                   "is_delivery", "package", "cancellation_fee_if_cancelled_now", "share_url", "my_rating",
                   "requested_at", "accepted_at", "arrived_at", "started_at", "completed_at", "cancelled_at", "cancelled_by", "cancel_reason"]
+
+    def get_agreed_amount(self, obj) -> int | None:
+        return None
+
+    def get_escrow_status(self, obj) -> str | None:
+        if obj.payment_method != "transfer":
+            return None
+        escrow = obj.escrows.order_by("-created_at").first()
+        return escrow.status if escrow else None
+
+    def get_identity_revealed(self, obj) -> bool:
+        return True
 
     def get_provider_location(self, obj) -> dict | None:
         p = obj.provider
@@ -217,6 +236,7 @@ class OfferSerializer(serializers.ModelSerializer):
     trip_duration_s = serializers.IntegerField(source="ride.duration_s")
     estimated_fare_amount = serializers.IntegerField(source="ride.total_amount", help_text="What the customer pays (kobo).")
     payment_method = serializers.CharField(source="ride.payment_method")
+    pricing_mode = serializers.CharField(source="ride.pricing_mode")
     stops_count = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     package = serializers.SerializerMethodField(help_text="Bike deliveries: what to collect and who receives it. Null for cars.")
@@ -226,7 +246,11 @@ class OfferSerializer(serializers.ModelSerializer):
         fields = ["id", "ride", "status", "is_manual", "expires_at", "seconds_left", "service", "ride_type_name",
                   "distance_to_pickup_m", "eta_to_pickup_s", "pickup_address", "pickup_note", "pickup_lat", "pickup_lng",
                   "dropoff_address", "trip_distance_m", "trip_duration_s", "estimated_fare_amount", "payment_method",
+<<<<<<< HEAD
                   "stops_count", "customer", "package"]
+=======
+                  "pricing_mode", "stops_count", "customer", "package"]
+>>>>>>> 2c55045 (commited)
 
     @extend_schema_field(PackageSerializer(allow_null=True))
     def get_package(self, obj):

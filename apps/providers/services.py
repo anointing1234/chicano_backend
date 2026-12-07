@@ -82,6 +82,11 @@ def set_online(profile: ProviderProfile, online: bool) -> ProviderProfile:
             raise Conflict("no_approved_vehicle", "Add a vehicle and wait for approval before going online.")
         if profile.service == "bike" and not vehicle.has_rider_helmet:
             raise Conflict("helmet_required", "Riders need their own helmet to go online. Add it to your bike details.")
+<<<<<<< HEAD
+=======
+        from apps.payments.psp import check_debt_limit
+        check_debt_limit(profile)       # 409 debt_limit_reached: commission owed from cash trips is over the limit
+>>>>>>> 2c55045 (commited)
         expired = profile.documents.filter(status=DocumentStatus.APPROVED, expires_at__lt=timezone.localdate())
         expired_types = list(expired.values_list("doc_type", flat=True))   # read before the update below
         if expired_types:

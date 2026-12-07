@@ -9,7 +9,10 @@ Dashboard actions added with the redesign (A01–A08). Each one is posted throug
     test_dispatch_assign_bike_delivery  a bike delivery in the Dispatch queue shows the package and can be assigned
 """
 
+<<<<<<< HEAD
 import re
+=======
+>>>>>>> 2c55045 (commited)
 from datetime import timedelta
 
 import pytest
@@ -163,6 +166,7 @@ def test_dispatch_assign_bike_delivery(demo, user_by_phone, client_for):
     r = ops.post(reverse("dashboard:dispatch_assign", args=[ride["id"]]), {"provider_id": str(musa.pk)}, follow=True)
     assert r.status_code == 200
     assert obj.offers.filter(provider=musa, is_manual=True).exists()
+<<<<<<< HEAD
 
 
 def test_one_service_switch(demo):
@@ -178,3 +182,5 @@ def test_one_service_switch(demo):
     page = admin.get(reverse("dashboard:providers") + "?kind=car").content.decode()      # old link
     assert "Emeka Obi" in page and "Musa Ibrahim" not in page
     assert admin.session["dashboard_service"] == "car"
+=======
+>>>>>>> 2c55045 (commited)

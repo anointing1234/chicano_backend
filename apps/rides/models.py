@@ -27,6 +27,7 @@ from .delivery import PackageKind, PackageSize
 
 
 class RideStatus(models.TextChoices):
+    AWAITING_PAYMENT = "awaiting_payment", "Waiting for the bank transfer"
     SCHEDULED = "scheduled", "Scheduled"
     SEARCHING = "searching", "Finding a driver/rider"
     ACCEPTED = "accepted", "Driver/rider on the way"
@@ -38,14 +39,15 @@ class RideStatus(models.TextChoices):
 
 
 # Rides that block the customer from booking again and the provider from taking offers.
-ACTIVE_STATUSES = [RideStatus.SEARCHING, RideStatus.ACCEPTED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS]
+ACTIVE_STATUSES = [RideStatus.AWAITING_PAYMENT, RideStatus.SEARCHING, RideStatus.ACCEPTED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS]
 PROVIDER_BUSY_STATUSES = [RideStatus.ACCEPTED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS]
 
 
 class PaymentMethodKind(models.TextChoices):
     CASH = "cash", "Cash"
-    CARD = "card", "Card"
+    CARD = "card", "Card (retired: old rides only)"
     WALLET = "wallet", "Chicano wallet"
+    TRANSFER = "transfer", "Bank transfer (held by Chicano until the trip ends)"
 
 
 class PaymentStatus(models.TextChoices):
@@ -74,7 +76,7 @@ class Ride(BaseModel):
     service = models.CharField(max_length=4, choices=Service.choices, db_index=True)
     ride_type = models.ForeignKey("pricing.RideType", on_delete=models.PROTECT)
     quote = models.OneToOneField("pricing.FareQuote", null=True, blank=True, on_delete=models.SET_NULL, related_name="ride")
-    status = models.CharField(max_length=12, choices=RideStatus.choices, db_index=True)
+    status = models.CharField(max_length=20, choices=RideStatus.choices, db_index=True)
     city = models.CharField(max_length=60, default="Lagos")
 
     # Places (addresses are what the customer saw; lat/lng are what drivers navigate to)
@@ -98,7 +100,8 @@ class Ride(BaseModel):
     commission_amount = models.PositiveIntegerField(default=0)
     cancellation_fee_amount = models.PositiveIntegerField(default=0)
     refunded_amount = models.PositiveIntegerField(default=0)
-    payment_method = models.CharField(max_length=6, choices=PaymentMethodKind.choices, default=PaymentMethodKind.CASH)
+    payment_method = models.CharField(max_length=10, choices=PaymentMethodKind.choices, default=PaymentMethodKind.CASH)
+    pricing_mode = models.CharField(max_length=10, default="fixed", help_text="fixed | negotiated (Name your price: later phase).")
     card = models.ForeignKey("payments.PaymentMethod", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     payment_status = models.CharField(max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.PENDING)
     cash_collected_at = models.DateTimeField(null=True, blank=True)

@@ -24,7 +24,7 @@
       <tr{% if can.settings_edit %} class="clickable" data-href="{% url 'dashboard:fare_edit' r.pk %}"{% endif %}>
         <td class="primary">{% service_tag r.ride_type.service %} <strong>{{ r.ride_type.name }}</strong><div class="cell-sub mono">{{ r.ride_type.code }}</div></td>
         <td>{{ r.city }}</td><td class="right">{{ r.base_amount|naira }}</td><td class="right">{{ r.per_km_amount|naira }}</td><td class="right">{{ r.per_min_amount|naira }}</td>
-        <td class="right">{{ r.minimum_amount|naira }}</td><td class="right">{{ r.cancellation_fee_amount|naira }}</td><td class="right">{{ r.commission_percent|floatformat:"-2" }}%</td>
+        <td class="right">{{ r.minimum_amount|naira }}</td><td class="right">{{ r.cancellation_fee_amount|naira }}</td><td class="right">15%</td>
         <td>{% if r.is_active %}{% badge "active" %}{% else %}{% badge "inactive" "Inactive" %}{% endif %}</td>
         {% if can.settings_edit %}<td class="actions"><a class="btn btn-ghost btn-sm" href="{% url 'dashboard:fare_edit' r.pk %}">{% icon "edit" 14 %} Edit</a></td>{% endif %}
       </tr>{% endfor %}</tbody></table></div>

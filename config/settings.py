@@ -194,7 +194,7 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # Basic abuse protection; OTP endpoints add their own stricter scope.
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
-    "DEFAULT_THROTTLE_RATES": {"otp": "5/min", "location": "120/min"},
+    "DEFAULT_THROTTLE_RATES": {"otp": "5/min", "location": "120/min", "bank_account": "5/min"},
     # Behind a proxy (Render: 1) rate limits must use the real client IP, not a spoofable
     # X-Forwarded-For header, or the 5-per-minute OTP limit can be bypassed.
     "NUM_PROXIES": int(os.environ["NUM_PROXIES"]) if os.environ.get("NUM_PROXIES") else (1 if ON_RENDER else None),
@@ -289,7 +289,25 @@ TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
 TWILIO_FROM = os.environ.get("TWILIO_FROM", "")
 TWILIO_MESSAGING_SERVICE_SID = os.environ.get("TWILIO_MESSAGING_SERVICE_SID", "")
 PUSH_BACKEND = os.environ.get("PUSH_BACKEND", "console")        # console | expo (Expo push service) | fcm
-PAYMENT_GATEWAY = os.environ.get("PAYMENT_GATEWAY", "dummy")    # dummy | paystack
+PAYMENT_GATEWAY = os.environ.get("PAYMENT_GATEWAY", "dummy")    # dummy | paystack | fake (DEBUG only: test the apps without Paystack)
+
+# --- Paystack (spec section 11). Secrets only in the server environment (Render), never in the apps or Git.
+PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY", "")                 # sk_test_... / sk_live_...
+PAYSTACK_WEBHOOK_SECRET = os.environ.get("PAYSTACK_WEBHOOK_SECRET", "")         # whsec_... (Paystack-Signature header)
+PAYSTACK_ACCEPT_LEGACY_SIGNATURE = env_bool("PAYSTACK_ACCEPT_LEGACY_SIGNATURE", True)   # X-Paystack-Signature, until v1 is on
+PAYSTACK_WEBHOOK_TOLERANCE_SECONDS = 300
+PAYSTACK_CHECK_WEBHOOK_IP = env_bool("PAYSTACK_CHECK_WEBHOOK_IP", False)        # extra layer; needs NUM_PROXIES set right on Render
+PAYSTACK_BASE_URL = os.environ.get("PAYSTACK_BASE_URL", "https://api.paystack.co")
+PAYSTACK_DVA_BANK = os.environ.get("PAYSTACK_DVA_BANK", "titan-paystack")      # test mode: test-bank
+PAYSTACK_ESCROW_MINUTES = max(15, int(os.environ.get("PAYSTACK_ESCROW_MINUTES", "15")))   # Paystack's minimum is 15
+PAYSTACK_TRANSFER_APPROVAL_TOKEN = os.environ.get("PAYSTACK_TRANSFER_APPROVAL_TOKEN", "")
+PAYSTACK_MIN_BALANCE_ALERT = int(os.environ.get("PAYSTACK_MIN_BALANCE_ALERT", "50000000"))   # kobo (₦500,000)
+PAYSTACK_CUSTOMER_EMAIL_DOMAIN = os.environ.get("PAYSTACK_CUSTOMER_EMAIL_DOMAIN", "pay.chicanocruise.com")
+FINANCE_ALERT_EMAILS = env_list("FINANCE_ALERT_EMAILS", "")
+PAYOUT_HOLD_HOURS = 48                                                          # no payouts after a bank account change
+
+from apps.payments.constants import DEBT_LIMIT_DEFAULT, DEBT_LIMIT_MAX, DEBT_LIMIT_MIN  # noqa: E402
+PROVIDER_DEBT_LIMIT_AMOUNT = int(os.environ.get("PROVIDER_DEBT_LIMIT_AMOUNT", str(DEBT_LIMIT_DEFAULT)))   # kobo
 DISPATCH_OFFER_SECONDS = int(os.environ.get("DISPATCH_OFFER_SECONDS", "15"))
 DISPATCH_RADIUS_KM = float(os.environ.get("DISPATCH_RADIUS_KM", "5"))
 DISPATCH_MAX_OFFERS = int(os.environ.get("DISPATCH_MAX_OFFERS", "3"))
@@ -316,6 +334,22 @@ if SMS_BACKEND == "termii" and not (TERMII_API_KEY and TERMII_SENDER_ID):
     raise ImproperlyConfigured("SMS_BACKEND=termii needs TERMII_API_KEY and TERMII_SENDER_ID.")
 if SMS_BACKEND == "twilio" and not (TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and (TWILIO_FROM or TWILIO_MESSAGING_SERVICE_SID)):
     raise ImproperlyConfigured("SMS_BACKEND=twilio needs TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM or TWILIO_MESSAGING_SERVICE_SID.")
+
+if PAYMENT_GATEWAY not in ("dummy", "paystack", "fake"):
+    raise ImproperlyConfigured("PAYMENT_GATEWAY must be dummy, paystack or fake.")
+if PAYMENT_GATEWAY == "fake" and not DEBUG:
+    raise ImproperlyConfigured("PAYMENT_GATEWAY=fake is for development only: it makes up account numbers.")
+if PAYMENT_GATEWAY == "paystack" and not (PAYSTACK_SECRET_KEY and (PAYSTACK_WEBHOOK_SECRET or PAYSTACK_ACCEPT_LEGACY_SIGNATURE)):
+    raise ImproperlyConfigured("PAYMENT_GATEWAY=paystack needs PAYSTACK_SECRET_KEY (and PAYSTACK_WEBHOOK_SECRET once Paystack-Signature is on).")
+if PAYMENT_GATEWAY == "paystack" and not DEBUG and PAYSTACK_SECRET_KEY.startswith("sk_test_") and env_bool("PAYSTACK_REQUIRE_LIVE_KEY", False):
+    raise ImproperlyConfigured("PAYSTACK_REQUIRE_LIVE_KEY is on but PAYSTACK_SECRET_KEY is a test key.")
+if PAYMENT_GATEWAY == "paystack" and not DEBUG and not PAYSTACK_TRANSFER_APPROVAL_TOKEN:
+    raise ImproperlyConfigured("Set PAYSTACK_TRANSFER_APPROVAL_TOKEN (a long random string) so only Paystack can call the transfer approval URL.")
+if not (DEBT_LIMIT_MIN <= PROVIDER_DEBT_LIMIT_AMOUNT <= DEBT_LIMIT_MAX):
+    raise ImproperlyConfigured("PROVIDER_DEBT_LIMIT_AMOUNT must be between 0 and 2000000 kobo (₦0 to ₦20,000).")
+if ON_RENDER and not DEBUG and SMS_BACKEND == "console":
+    import logging as _logging
+    _logging.getLogger("chicano.settings").error("SMS_BACKEND=console in production: no SMS (login or bank codes) will be sent.")
 
 if not DEBUG:
     # Production hardening. Terminate TLS at the load balancer and forward the header.

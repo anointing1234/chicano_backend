@@ -108,6 +108,7 @@ class User(BaseModel, AbstractBaseUser, PermissionsMixin):
 class OtpPurpose(models.TextChoices):
     LOGIN = "login", "Login / sign-up"
     CHANGE_PHONE = "change_phone", "Change phone number"
+    BANK_ACCOUNT = "bank_account", "Confirm a payout bank account"
 
 
 class OTPCode(BaseModel):

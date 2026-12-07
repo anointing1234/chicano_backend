@@ -30,6 +30,7 @@ from django.views.generic import RedirectView
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
 from apps.core.views import HealthView
+from apps.payments.urls_public import payments_urlpatterns, webhook_urlpatterns
 
 api_v1 = [
     path("health/", HealthView.as_view(), name="health"),
@@ -41,6 +42,8 @@ api_v1 = [
     path("provider/", include("apps.providers.urls")),
     path("provider/", include("apps.rides.urls_provider")),
     path("provider/", include("apps.payments.urls_provider")),
+    path("payments/", include(payments_urlpatterns)),       # capabilities, bank list
+    path("webhooks/", include(webhook_urlpatterns)),        # Paystack (signature checked, no login)
     path("support/", include("apps.support.urls")),
     path("staff/", include("apps.staff.urls")),
 ]

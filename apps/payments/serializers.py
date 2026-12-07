@@ -118,3 +118,69 @@ class IncentiveAdminSerializer(serializers.ModelSerializer):
         model = Incentive
         fields = ["id", "service", "name", "description", "target_trips", "reward_amount", "starts_at", "ends_at",
                   "min_acceptance_rate", "is_active"]
+
+
+# =============================================================================== Paystack (December 2026)
+class CapabilitiesSerializer(serializers.Serializer):
+    provider = serializers.CharField(allow_null=True, help_text='"paystack" when bank transfers are on, else null.')
+    transfer = serializers.BooleanField()
+    negotiation = serializers.BooleanField()
+    wallet_funding = serializers.BooleanField()
+    commission_percent = serializers.IntegerField()
+    negotiation_min_percent = serializers.IntegerField()
+    negotiation_max_percent = serializers.IntegerField()
+    provider_balance = serializers.BooleanField()
+    bank_account_verification = serializers.BooleanField()
+    debt_repayment_transfer = serializers.BooleanField()
+    debt_repayment_data = serializers.BooleanField()
+    debt_limit_amount = serializers.IntegerField(help_text="kobo")
+
+
+class BankSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    name = serializers.CharField()
+
+
+class EscrowSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    amount = serializers.IntegerField(help_text="Transfer exactly this (kobo).")
+    bank_name = serializers.CharField()
+    account_number = serializers.CharField()
+    account_name = serializers.CharField()
+    expires_at = serializers.DateTimeField()
+
+
+class VirtualAccountSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=["none", "pending", "active", "failed"])
+    bank_name = serializers.CharField(allow_null=True)
+    account_number = serializers.CharField(allow_null=True)
+    account_name = serializers.CharField(allow_null=True)
+
+
+class ConsentSerializer(serializers.Serializer):
+    consent = serializers.BooleanField(help_text="Must be true: the person agreed to create the account with their name and phone.")
+
+
+class ProviderBalanceSerializer(serializers.Serializer):
+    available_amount = serializers.IntegerField(help_text="Can be cashed out (kobo).")
+    pending_amount = serializers.IntegerField(help_text="Transfer trips in progress: yours when they complete.")
+    debt_amount = serializers.IntegerField(help_text="Commission owed from cash trips.")
+    debt_limit_amount = serializers.IntegerField()
+    can_go_online = serializers.BooleanField()
+
+
+class BankAccountStartSerializer(serializers.Serializer):
+    bank_code = serializers.CharField(max_length=10, help_text="From GET /payments/banks/.")
+    account_number = serializers.RegexField(r"^\d{10}$", help_text="10-digit NUBAN.")
+
+
+class BankChallengeSerializer(serializers.Serializer):
+    challenge_id = serializers.UUIDField()
+    resolved_account_name = serializers.CharField(help_text="The name the bank has on the account.")
+    otp_sent_to = serializers.CharField()
+    expires_at = serializers.DateTimeField()
+
+
+class BankAccountConfirmSerializer(serializers.Serializer):
+    challenge_id = serializers.UUIDField()
+    otp = serializers.RegexField(r"^\d{4,8}$")

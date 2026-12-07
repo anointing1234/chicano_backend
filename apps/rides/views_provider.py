@@ -27,6 +27,7 @@ from rest_framework.views import APIView
 from apps.core.exceptions import Conflict
 from apps.core.permissions import IsApprovedProvider
 from apps.core.schema import errors
+from apps.payments.idempotency import idempotent
 from apps.support.serializers import SOSAlertSerializer, SOSRequestSerializer
 from apps.support.services import raise_sos
 
@@ -71,6 +72,7 @@ class OfferActionView(APIView):
                                 "**POST /api/v1/provider/offers/{id}/decline/** returns 204. Declines and missed requests lower "
                                 "the acceptance rate.\n\n409 `offer_expired` if the 15 s window passed or the customer cancelled."),
                    request=None, responses={200: ProviderTripSerializer, 204: None, **errors(401, 403, 404, 409)})
+    @idempotent
     def post(self, request, pk):
         offer = get_object_or_404(RideOffer, pk=pk, provider=request.user.provider_profile)
         if self.offer_action == "accept":
@@ -125,6 +127,7 @@ def _trip_action(name: str, doc: str, fn, request_serializer=None):
         @extend_schema(tags=["Provider trips"], summary=doc.split("\n")[0], description=f"**POST /api/v1/provider/trips/{{id}}/{name}/** · Bearer (approved driver/rider).\n\n{doc}",
                        request=request_serializer, responses={200: ProviderTripSerializer, **errors(400, 401, 403, 404, 409)},
                        operation_id=f"provider_trip_{name.replace('-', '_')}")
+        @idempotent
         def post(self, request, pk):
             ride = _my_trip(request, pk)
             payload = {}

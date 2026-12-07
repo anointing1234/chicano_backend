@@ -31,7 +31,7 @@
           <td>{{ r.city }}</td>
           <td class="right">{{ r.base_amount|naira }}</td><td class="right">{{ r.per_km_amount|naira }}</td><td class="right">{{ r.per_min_amount|naira }}</td>
           <td class="right">{{ r.minimum_amount|naira }}</td><td class="right">{{ r.cancellation_fee_amount|naira }}</td>
-          <td class="right">{{ r.commission_percent|floatformat:"-2" }}%</td>
+          <td class="right">15%</td>
           <td>{% if r.is_active %}{% badge "active" %}{% else %}{% badge "inactive" "Inactive" %}{% endif %}</td>
         </tr>{% empty %}<tr><td colspan="9" class="muted">No fare rules yet.</td></tr>{% endfor %}</tbody>
     </table></div>

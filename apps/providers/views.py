@@ -80,10 +80,34 @@ class ProviderMeView(APIView):
                    description="**PATCH /api/v1/provider/me/** · Bearer (driver/rider).",
                    request=ProviderProfileSerializer, responses={200: ProviderProfileSerializer, **errors(400, 401, 403)})
     def patch(self, request):
-        serializer = ProviderProfileSerializer(request.user.provider_profile, data=request.data, partial=True, context={"request": request})
+        profile = request.user.provider_profile
+        bank_fields = {"bank_name", "bank_account_number", "bank_account_name"} & set(request.data.keys())
+        if bank_fields:
+            _set_first_bank_account(profile, request.data)
+        serializer = ProviderProfileSerializer(profile, data=request.data, partial=True, context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)
+
+
+def _set_first_bank_account(profile, data) -> None:
+    """
+    Payout bank details are locked (spec section 9).
+    * Paystack on: use POST /provider/bank-account/ (bank name check + SMS code + 48 h hold).
+    * Paystack off: the FIRST account can be added here, once. Changing it goes through support.
+    """
+    from apps.core.exceptions import ApiError, Conflict
+    from apps.payments.paystack import paystack_enabled
+    if paystack_enabled():
+        raise ApiError("bank_change_requires_verification", "Add your payout account from Earnings › Payout account.")
+    if profile.bank_name or profile.bank_account_number or profile.bank_account_name:
+        raise Conflict("bank_change_via_support", "To keep your money safe, a payout account can only be changed by our support team.")
+    name, number, holder = (str(data.get(k) or "").strip() for k in ("bank_name", "bank_account_number", "bank_account_name"))
+    if not (len(name) >= 2 and number.isdigit() and len(number) == 10 and len(holder) >= 3):
+        raise ApiError("validation_error", "Enter your bank, 10-digit account number and account name.",
+                       details={"bank_account_number": ["Enter 10 digits."]})
+    profile.bank_name, profile.bank_account_number, profile.bank_account_name = name[:80], number, holder[:120]
+    profile.save(update_fields=["bank_name", "bank_account_number", "bank_account_name", "updated_at"])
 
 
 class VehicleView(APIView):

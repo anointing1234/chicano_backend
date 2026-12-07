@@ -261,17 +261,16 @@ class FareRuleForm(SectionedFormMixin, NairaFieldsMixin, forms.ModelForm):
         ("Where it applies", "One active rule per ride type and city.", ["ride_type", "city", "is_active"]),
         ("Fare", "Fare = base + per km × distance + per minute × time + booking fee, at least the minimum, rounded to ₦50.",
          ["base_amount", "per_km_amount", "per_min_amount", "minimum_amount", "booking_fee_amount"]),
-        ("Commission", "The platform's share of each completed fare.", ["commission_percent"]),
         ("Cancellations and waiting", "", ["cancellation_fee_amount", "cancellation_grace_seconds", "free_wait_seconds", "wait_per_min_amount"]),
     ]
 
     class Meta:
         model = FareRule
         fields = ["ride_type", "city", "base_amount", "per_km_amount", "per_min_amount", "minimum_amount", "booking_fee_amount",
-                  "commission_percent", "cancellation_fee_amount", "cancellation_grace_seconds", "free_wait_seconds",
+                  "cancellation_fee_amount", "cancellation_grace_seconds", "free_wait_seconds",
                   "wait_per_min_amount", "is_active"]
         labels = {"base_amount": "Base fare", "per_km_amount": "Per kilometre", "per_min_amount": "Per minute", "minimum_amount": "Minimum fare",
-                  "booking_fee_amount": "Booking fee", "commission_percent": "Commission (%)", "cancellation_fee_amount": "Cancellation fee",
+                  "booking_fee_amount": "Booking fee", "cancellation_fee_amount": "Cancellation fee",
                   "cancellation_grace_seconds": "Free cancellation window (seconds)", "free_wait_seconds": "Free waiting at pickup (seconds)",
                   "wait_per_min_amount": "Waiting charge per minute after that", "is_active": "Active"}
         help_texts = {"is_active": "Saving an active rule switches off the previous rule for this ride type and city.",

@@ -351,7 +351,11 @@ def overview_board(period: Period, service: str | None) -> dict:
         hours = int((now - oldest.created_at).total_seconds() // 3600)
         n = over_sla.count()
         attention.append({"tone": "bad", "icon": "alert", "title": f"{n} ticket{'s' if n != 1 else ''} past 24 h SLA",
+<<<<<<< HEAD
                           "sub": f"Oldest: {Truncator(oldest.subject).chars(32)} · {hours} h", "url": "support", "query": "", "link": "Open", "count": n})
+=======
+                          "sub": f"Oldest: {oldest.subject[:22].lower()}, {hours} h", "url": "support", "query": "", "link": "Open", "count": n})
+>>>>>>> 2c55045 (commited)
     failed = rides.filter(payment_status="failed")
     if failed.exists():
         n = failed.count()

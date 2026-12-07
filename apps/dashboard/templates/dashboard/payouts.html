@@ -25,11 +25,11 @@
 </div>
 <div class="grid grid-main">
   <section class="card">
-    <div class="card-head"><div><h2>Commission rules</h2><p>Set per ride type and city on each fare rule.{% if can.settings_edit %} Edit them in Settings.{% else %} Only a super admin can change them.{% endif %}</p></div>
+    <div class="card-head"><div><h2>Commission rules</h2><p>Chicano's commission is fixed at 15% of every fare. It can't be changed from the dashboard.</p></div>
       {% if can.settings_edit %}<a class="btn btn-secondary btn-sm" href="{% url 'dashboard:settings' %}?tab=fares">Edit fares</a>{% endif %}</div>
     {% if rules %}<div class="table-wrap"><table class="table responsive">
       <thead><tr><th>Ride type</th><th>City</th><th class="right">Commission</th><th>Status</th></tr></thead>
-      <tbody>{% for r in rules %}<tr><td class="primary">{% service_tag r.ride_type.service %} {{ r.ride_type.name }}</td><td>{{ r.city }}</td><td class="right">{{ r.commission_percent|floatformat:"-2" }}%</td>
+      <tbody>{% for r in rules %}<tr><td class="primary">{% service_tag r.ride_type.service %} {{ r.ride_type.name }}</td><td>{{ r.city }}</td><td class="right">15%</td>
         <td>{% if r.is_active %}{% badge "active" %}{% else %}{% badge "inactive" "Inactive" %}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
     {% else %}{% include "dashboard/partials/empty.html" with title="No fare rules yet" icon="gear" %}{% endif %}
   </section>

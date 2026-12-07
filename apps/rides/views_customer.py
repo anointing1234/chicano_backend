@@ -22,7 +22,7 @@ from rest_framework.views import APIView
 from apps.core.exceptions import ApiError
 from apps.core.permissions import IsCustomer
 from apps.core.schema import errors
-from apps.payments.models import PaymentMethod
+from apps.payments.idempotency import idempotent
 from apps.pricing.serializers import FareQuoteSerializer
 from apps.pricing.services import create_quotes
 from apps.support.serializers import SOSAlertSerializer, SOSRequestSerializer
@@ -30,6 +30,8 @@ from apps.support.services import raise_sos
 
 from . import dispatch, services
 from .models import ACTIVE_STATUSES, RatingDirection, Ride
+from apps.payments.serializers import EscrowSerializer
+
 from .serializers import (CancelSerializer, EstimateRequestSerializer, RateSerializer, RatingSerializer, RetryPaymentSerializer,
                           RideListSerializer, RideRequestSerializer, RideSerializer, TipSerializer)
 
@@ -95,8 +97,18 @@ class RideListCreateView(generics.ListAPIView):
                      "or `scheduled` if `scheduled_for` is set. Then poll GET /rides/{id}/.\n\n"
                      "Bike rides are package deliveries: send `package` (kind, size, recipient_name, recipient_phone). "
                      "Without it: 400 `package_required`.\n\n"
+<<<<<<< HEAD
                      "Errors: 404 `quote_not_found`; 409 `quote_expired`, `quote_used`, `active_ride_exists`; "
                      "400 `card_required`, `package_required`, `invalid_phone`; 402 `insufficient_wallet`."),
+=======
+                     "Transfer trips (`payment_method=transfer`): status `awaiting_payment`; show GET /rides/{id}/escrow/ "
+                     "(account number, exact amount, expiry). Dispatch starts when Paystack confirms the money.\n\n"
+                     "Send an `Idempotency-Key` header; a retry with the same key returns the first booking.\n\n"
+                     "Errors: 404 `quote_not_found`; 409 `quote_expired`, `quote_used`, `active_ride_exists`; "
+                     "400 `method_not_supported` (card), `transfer_unavailable`, `transfer_not_for_scheduled`, "
+                     "`negotiation_unavailable`, `package_required`, `invalid_phone`; 402 `insufficient_wallet`; "
+                     "502 `payment_provider_unavailable`."),
+>>>>>>> 2c55045 (commited)
         request=RideRequestSerializer,
         responses={201: RideSerializer, **errors(400, 401, 402, 403, 404, 409)},
         examples=[OpenApiExample("Cash car ride", request_only=True, value={
@@ -110,16 +122,14 @@ class RideListCreateView(generics.ListAPIView):
                                                     "fragile": False, "recipient_name": "Ngozi Okafor",
                                                     "recipient_phone": "08034125567"}})],
     )
+    @idempotent
     def post(self, request):
         data = RideRequestSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
-        card = None
-        if v["payment_method"] == "card" and v.get("payment_method_id"):
-            card = PaymentMethod.objects.filter(pk=v["payment_method_id"], user=request.user).first()
-            if not card:
-                raise ApiError("card_not_found", "That card isn't saved on your account.", status_code=404)
-        ride = services.request_ride(request.user, quote_id=v["quote_id"], payment_method=v["payment_method"], card=card,
+        if v.get("pricing_mode") == "negotiated":
+            raise ApiError("negotiation_unavailable", "Name your price isn't available yet. Book at the fixed price.")
+        ride = services.request_ride(request.user, quote_id=v["quote_id"], payment_method=v["payment_method"], card=None,
                                      pickup_address=v["pickup_address"], dropoff_address=v["dropoff_address"],
                                      pickup_note=v.get("pickup_note", ""), stop_addresses=v.get("stop_addresses"),
                                      scheduled_for=v.get("scheduled_for"), package=v.get("package"))
@@ -181,6 +191,7 @@ class RateRideView(APIView):
                    request=RateSerializer, responses={201: RatingSerializer, **errors(400, 401, 402, 403, 404, 409)},
                    examples=[OpenApiExample("5 stars + ₦500 tip", request_only=True,
                                             value={"stars": 5, "tags": ["Smooth driving", "Clean car"], "comment": "", "tip_amount": 50000})])
+    @idempotent
     def post(self, request, pk):
         data = RateSerializer(data=request.data)
         data.is_valid(raise_exception=True)
@@ -200,6 +211,7 @@ class TipView(APIView):
     @extend_schema(tags=["Booking"], summary="Tip my driver/rider",
                    description="**POST /api/v1/rides/{id}/tip/** · Bearer (customer). Once per ride. 409 `already_tipped`, `cash_already_collected`; 402 `payment_failed`.",
                    request=TipSerializer, responses={200: RideSerializer, **errors(400, 401, 402, 403, 404, 409)})
+    @idempotent
     def post(self, request, pk):
         data = TipSerializer(data=request.data)
         data.is_valid(raise_exception=True)
@@ -216,18 +228,32 @@ class RetryPaymentView(APIView):
                    description=("**POST /api/v1/rides/{id}/retry-payment/** · Bearer (customer). For the 'Card payment didn't go "
                                 "through' screen: try another card, the wallet, or switch to cash (the driver/rider then collects)."),
                    request=RetryPaymentSerializer, responses={200: RideSerializer, **errors(400, 401, 402, 403, 404, 409)})
+    @idempotent
     def post(self, request, pk):
         data = RetryPaymentSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         ride = _my_ride(request, pk)
-        card = None
-        if data.validated_data["payment_method"] == "card":
-            card = PaymentMethod.objects.filter(pk=data.validated_data.get("payment_method_id"), user=request.user).first()
-            if not card:
-                raise ApiError("card_not_found", "Choose a saved card.", status_code=404)
         from apps.payments.services import retry_payment
-        retry_payment(ride, data.validated_data["payment_method"], card)
+        retry_payment(ride, data.validated_data["payment_method"], None)
         return Response(RideSerializer(ride, context={"request": request}).data)
+
+
+class RideEscrowView(APIView):
+    permission_classes = [IsCustomer]
+
+    @extend_schema(tags=["Wallet & payments"], summary="Bank transfer details for a transfer trip",
+                   description=("**GET /api/v1/rides/{id}/escrow/** · Bearer (customer). Poll every 4 s on the 'Pay by transfer' "
+                                "screen. `status`: awaiting_payment → funded (the trip starts) | expired | rejected | refunded | released. "
+                                "The account belongs to Chicano (Paystack) and works for this trip only. 404 `no_escrow` for other rides."),
+                   responses={200: EscrowSerializer, **errors(401, 403, 404)})
+    def get(self, request, pk):
+        from apps.payments.psp import current_escrow, escrow_payload, expire_escrow_if_due
+        ride = _my_ride(request, pk)
+        escrow = current_escrow(ride) if ride.payment_method == "transfer" else None
+        if not escrow:
+            raise ApiError("no_escrow", "This ride isn't paid by transfer.", status_code=404)
+        escrow = expire_escrow_if_due(escrow)
+        return Response(EscrowSerializer(escrow_payload(escrow)).data)
 
 
 class RideSOSView(APIView):
