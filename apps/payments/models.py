@@ -77,7 +77,7 @@ class Payment(BaseModel):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="payments")
     ride = models.ForeignKey("rides.Ride", null=True, blank=True, on_delete=models.SET_NULL, related_name="payments")
     purpose = models.CharField(max_length=20, choices=PaymentPurpose.choices)
-    method = models.CharField(max_length=6)            # cash | card | wallet
+    method = models.CharField(max_length=10)           # cash | card | wallet | transfer
     amount = models.BigIntegerField()
     status = models.CharField(max_length=10, choices=[("succeeded", "Succeeded"), ("failed", "Failed")])
     gateway_reference = models.CharField(max_length=120, blank=True)
@@ -128,6 +128,7 @@ class LedgerKind(models.TextChoices):
     PAYOUT_FEE = "payout_fee", "Instant payout fee"
     PAYOUT_REVERSAL = "payout_reversal", "Failed payout returned"
     ADJUSTMENT = "adjustment", "Adjustment by staff"
+    DEBT_REPAYMENT = "debt_repayment", "You paid what you owed"
 
 
 class ProviderLedgerEntry(BaseModel):
@@ -137,6 +138,14 @@ class ProviderLedgerEntry(BaseModel):
     kind = models.CharField(max_length=20, choices=LedgerKind.choices, db_index=True)
     amount = models.BigIntegerField(help_text="Signed kobo. + owed to provider, - owed by provider.")
     note = models.CharField(max_length=255, blank=True)
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("Ledger entries are append-only. Post an adjustment instead.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Ledger entries are append-only.")
 
 
 class PayoutStatus(models.TextChoices):
@@ -160,6 +169,9 @@ class Payout(BaseModel):
     failure_reason = models.CharField(max_length=255, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
     processed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    # Paystack transfer (when PAYMENT_GATEWAY=paystack). reference = this payout's id, so a retry can't pay twice.
+    bank_account = models.ForeignKey("payments.ProviderBankAccount", null=True, blank=True, on_delete=models.PROTECT, related_name="payouts")
+    paystack_transfer_code = models.CharField(max_length=40, blank=True)
 
 
 class Incentive(BaseModel):
@@ -181,3 +193,182 @@ class IncentiveAward(BaseModel):
 
     class Meta(BaseModel.Meta):
         constraints = [models.UniqueConstraint(fields=["incentive", "provider"], name="one_award_per_incentive")]
+
+
+# =============================================================================== Paystack money (December 2026)
+#
+# Chicano holds customer money in its own Paystack balance and tracks every naira in a double-entry
+# journal: each Journal's lines add up to zero. Journals and lines are append-only: corrections are
+# new reversing journals, never edits (see payments/ledger.py and the database trigger in migration 0003).
+#
+# Accounts (JournalLine.account):
+#   psp_clearing      money Paystack holds for Chicano (in when customers pay, out when payouts go)
+#   escrow            a transfer trip's money, held until the trip ends (owner = ride)
+#   platform_revenue  Chicano's 15% commission
+#   provider_payable  what Chicano owes a driver/rider (owner = provider), mirrors ProviderLedgerEntry for Paystack money
+#   customer_wallet   customers' wallet balances (owner = user)
+#   suspense          money that arrived but didn't match anything (wrong amount, late, unknown): Finance decides
+#   psp_fees          Paystack's fees, paid by Chicano (never by the driver)
+
+class LedgerAccount(models.TextChoices):
+    PSP_CLEARING = "psp_clearing", "Paystack clearing"
+    ESCROW = "escrow", "Escrow (transfer trips)"
+    PLATFORM_REVENUE = "platform_revenue", "Chicano commission"
+    PROVIDER_PAYABLE = "provider_payable", "Owed to drivers/riders"
+    CUSTOMER_WALLET = "customer_wallet", "Customer wallets"
+    SUSPENSE = "suspense", "Suspense (unmatched money)"
+    PSP_FEES = "psp_fees", "Paystack fees"
+
+
+class Journal(BaseModel):
+    kind = models.CharField(max_length=40, db_index=True)        # escrow_funded, escrow_released, wallet_topup, payout_sent ...
+    reference = models.CharField(max_length=120, blank=True, db_index=True)   # Paystack reference when there is one
+    idempotency_key = models.CharField(max_length=160, unique=True)
+    ride = models.ForeignKey("rides.Ride", null=True, blank=True, on_delete=models.PROTECT, related_name="journals")
+    memo = models.CharField(max_length=255, blank=True)
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("Journals are append-only. Post a reversing journal instead.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Journals are append-only.")
+
+
+class JournalLine(BaseModel):
+    journal = models.ForeignKey(Journal, on_delete=models.PROTECT, related_name="lines")
+    account = models.CharField(max_length=20, choices=LedgerAccount.choices, db_index=True)
+    owner_id = models.CharField(max_length=64, blank=True, db_index=True, help_text="Ride, provider or user id for per-owner accounts.")
+    amount = models.BigIntegerField(help_text="Signed kobo: + debit, - credit. A journal's lines sum to 0.")
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("Journal lines are append-only.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Journal lines are append-only.")
+
+
+class VirtualAccountPurpose(models.TextChoices):
+    WALLET = "wallet", "Customer wallet top-up"
+    REPAYMENT = "repayment", "Driver/rider commission repayment"
+
+
+class VirtualAccountStatus(models.TextChoices):
+    PENDING = "pending", "Being created"
+    ACTIVE = "active", "Active"
+    FAILED = "failed", "Failed"
+
+
+class VirtualAccount(BaseModel):
+    """A permanent account number from Paystack (Dedicated Virtual Account), created only with the person's consent."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="virtual_accounts")
+    purpose = models.CharField(max_length=10, choices=VirtualAccountPurpose.choices)
+    status = models.CharField(max_length=10, choices=VirtualAccountStatus.choices, default=VirtualAccountStatus.PENDING)
+    paystack_customer_code = models.CharField(max_length=40, db_index=True)
+    paystack_email = models.CharField(max_length=160)
+    bank_name = models.CharField(max_length=80, blank=True)
+    account_number = models.CharField(max_length=20, blank=True, db_index=True)
+    account_name = models.CharField(max_length=160, blank=True)
+    failure_reason = models.CharField(max_length=255, blank=True)
+    consented_at = models.DateTimeField()
+
+    class Meta(BaseModel.Meta):
+        constraints = [models.UniqueConstraint(fields=["user", "purpose"], name="one_virtual_account_per_purpose")]
+
+
+class EscrowStatus(models.TextChoices):
+    AWAITING_PAYMENT = "awaiting_payment", "Waiting for the transfer"
+    FUNDED = "funded", "Money received"
+    EXPIRED = "expired", "Expired (no money)"
+    REJECTED = "rejected", "Rejected by Paystack (wrong amount or failed checks)"
+    REFUNDED = "refunded", "Refunded to the customer"
+    RELEASED = "released", "Released: trip completed"
+    CANCELLED = "cancelled", "Trip cancelled before any money arrived"
+
+
+class Escrow(BaseModel):
+    """A one-time Paystack 'Pay with Transfer' account for one transfer trip."""
+    ride = models.ForeignKey("rides.Ride", on_delete=models.PROTECT, related_name="escrows")
+    reference = models.CharField(max_length=80, unique=True)
+    amount = models.PositiveBigIntegerField()
+    status = models.CharField(max_length=20, choices=EscrowStatus.choices, default=EscrowStatus.AWAITING_PAYMENT, db_index=True)
+    bank_name = models.CharField(max_length=80)
+    account_number = models.CharField(max_length=20)
+    account_name = models.CharField(max_length=160)
+    expires_at = models.DateTimeField(db_index=True)
+    funded_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+
+class BankAccountStatus(models.TextChoices):
+    PENDING = "pending", "Waiting for the code"
+    ACTIVE = "active", "Active"
+    RETIRED = "retired", "Replaced"
+    ABANDONED = "abandoned", "Not confirmed"
+
+
+class ProviderBankAccount(BaseModel):
+    """The ONE bank account a driver/rider is paid into. Checked with the bank, confirmed by SMS code."""
+    provider = models.ForeignKey("providers.ProviderProfile", on_delete=models.PROTECT, related_name="bank_accounts")
+    bank_code = models.CharField(max_length=10)
+    bank_name = models.CharField(max_length=80)
+    account_number = models.CharField(max_length=10)
+    account_name = models.CharField(max_length=160, help_text="The name the bank has on the account (from Paystack).")
+    name_matches = models.BooleanField(default=False, help_text="False = needs staff review before payouts.")
+    status = models.CharField(max_length=10, choices=BankAccountStatus.choices, default=BankAccountStatus.PENDING, db_index=True)
+    paystack_recipient_code = models.CharField(max_length=40, blank=True)
+    activated_at = models.DateTimeField(null=True, blank=True)
+    cooldown_until = models.DateTimeField(null=True, blank=True, help_text="No payouts before this (48 h after a change).")
+
+    class Meta(BaseModel.Meta):
+        constraints = [
+            models.UniqueConstraint(fields=["provider"], condition=models.Q(status="active"), name="one_active_bank_account"),
+            models.UniqueConstraint(fields=["bank_code", "account_number"], condition=models.Q(status="active"),
+                                    name="bank_account_not_shared"),
+        ]
+
+    @property
+    def masked_number(self) -> str:
+        return f"•••• {self.account_number[-4:]}"
+
+
+class InboundPayment(BaseModel):
+    """Every payment Paystack confirmed to us. `reference` is unique, so the same money can never post twice."""
+    reference = models.CharField(max_length=120, unique=True)
+    channel = models.CharField(max_length=30)             # bank_transfer (escrow) | dedicated_nuban (DVA)
+    amount = models.BigIntegerField()
+    fees = models.BigIntegerField(default=0)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    escrow = models.ForeignKey(Escrow, null=True, blank=True, on_delete=models.PROTECT, related_name="payments")
+    virtual_account = models.ForeignKey(VirtualAccount, null=True, blank=True, on_delete=models.PROTECT, related_name="payments")
+    status = models.CharField(max_length=12, choices=[("matched", "Matched"), ("suspense", "Suspense")])
+    note = models.CharField(max_length=255, blank=True)
+
+
+class WebhookEvent(BaseModel):
+    """Every Paystack webhook we accepted (signature checked). Unique per event + reference: replays are ignored."""
+    event = models.CharField(max_length=60)
+    reference = models.CharField(max_length=160)
+    signature_scheme = models.CharField(max_length=10)    # v1 (Paystack-Signature) | legacy (X-Paystack-Signature)
+    body_sha256 = models.CharField(max_length=64)
+    payload = models.JSONField()
+    processed_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=255, blank=True)
+
+    class Meta(BaseModel.Meta):
+        constraints = [models.UniqueConstraint(fields=["event", "reference"], name="webhook_event_once")]
+
+
+class IdempotencyRecord(BaseModel):
+    """The first response to a money/booking POST, replayed when the app retries with the same Idempotency-Key."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    key = models.CharField(max_length=100)
+    path = models.CharField(max_length=200)
+    status_code = models.PositiveSmallIntegerField()
+    body = models.JSONField()
+
+    class Meta(BaseModel.Meta):
+        constraints = [models.UniqueConstraint(fields=["user", "key"], name="idempotency_key_once")]

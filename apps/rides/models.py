@@ -1,13 +1,14 @@
 """
 Rides: the trip itself, its stops, dispatch offers, an event timeline and ratings.
 One `Ride` table for both services; `service` says car or bike.
+Cars carry passengers. Bikes are the dispatch service: they carry packages (see `package_*` and `recipient_*`).
 
 Status machine (enforced in apps/rides/services.py, never set `status` directly):
 
     scheduled ──(15 min before)──┐
                                  ▼
     searching ──accept──► accepted ──arrive──► arrived ──start──► in_progress ──complete──► completed
-        │                    │                   │   (bike: helmet check first)
+        │                    │                   │   (bike: package collected first)
         ├──► no_provider     └──────► cancelled ◄┘   (customer, provider, staff or no-show)
 
 What the apps poll:
@@ -22,8 +23,11 @@ from django.db import models
 
 from apps.core.models import BaseModel, Service
 
+from .delivery import PackageKind, PackageSize
+
 
 class RideStatus(models.TextChoices):
+    AWAITING_PAYMENT = "awaiting_payment", "Waiting for the bank transfer"
     SCHEDULED = "scheduled", "Scheduled"
     SEARCHING = "searching", "Finding a driver/rider"
     ACCEPTED = "accepted", "Driver/rider on the way"
@@ -35,14 +39,15 @@ class RideStatus(models.TextChoices):
 
 
 # Rides that block the customer from booking again and the provider from taking offers.
-ACTIVE_STATUSES = [RideStatus.SEARCHING, RideStatus.ACCEPTED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS]
+ACTIVE_STATUSES = [RideStatus.AWAITING_PAYMENT, RideStatus.SEARCHING, RideStatus.ACCEPTED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS]
 PROVIDER_BUSY_STATUSES = [RideStatus.ACCEPTED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS]
 
 
 class PaymentMethodKind(models.TextChoices):
     CASH = "cash", "Cash"
-    CARD = "card", "Card"
+    CARD = "card", "Card (retired: old rides only)"
     WALLET = "wallet", "Chicano wallet"
+    TRANSFER = "transfer", "Bank transfer (held by Chicano until the trip ends)"
 
 
 class PaymentStatus(models.TextChoices):
@@ -71,14 +76,14 @@ class Ride(BaseModel):
     service = models.CharField(max_length=4, choices=Service.choices, db_index=True)
     ride_type = models.ForeignKey("pricing.RideType", on_delete=models.PROTECT)
     quote = models.OneToOneField("pricing.FareQuote", null=True, blank=True, on_delete=models.SET_NULL, related_name="ride")
-    status = models.CharField(max_length=12, choices=RideStatus.choices, db_index=True)
+    status = models.CharField(max_length=20, choices=RideStatus.choices, db_index=True)
     city = models.CharField(max_length=60, default="Lagos")
 
     # Places (addresses are what the customer saw; lat/lng are what drivers navigate to)
     pickup_lat = models.DecimalField(max_digits=9, decimal_places=6)
     pickup_lng = models.DecimalField(max_digits=9, decimal_places=6)
     pickup_address = models.CharField(max_length=255)
-    pickup_note = models.CharField(max_length=255, blank=True, help_text="Landmark note for the driver, e.g. 'Blue gate, opposite GTBank'.")
+    pickup_note = models.CharField(max_length=255, blank=True, help_text="Landmark note for the driver/rider, e.g. 'Blue gate, opposite GTBank'.")
     dropoff_lat = models.DecimalField(max_digits=9, decimal_places=6)
     dropoff_lng = models.DecimalField(max_digits=9, decimal_places=6)
     dropoff_address = models.CharField(max_length=255)
@@ -95,7 +100,8 @@ class Ride(BaseModel):
     commission_amount = models.PositiveIntegerField(default=0)
     cancellation_fee_amount = models.PositiveIntegerField(default=0)
     refunded_amount = models.PositiveIntegerField(default=0)
-    payment_method = models.CharField(max_length=6, choices=PaymentMethodKind.choices, default=PaymentMethodKind.CASH)
+    payment_method = models.CharField(max_length=10, choices=PaymentMethodKind.choices, default=PaymentMethodKind.CASH)
+    pricing_mode = models.CharField(max_length=10, default="fixed", help_text="fixed | negotiated (Name your price: later phase).")
     card = models.ForeignKey("payments.PaymentMethod", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     payment_status = models.CharField(max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.PENDING)
     cash_collected_at = models.DateTimeField(null=True, blank=True)
@@ -110,7 +116,16 @@ class Ride(BaseModel):
     cancelled_by = models.CharField(max_length=10, choices=CancelledBy.choices, blank=True)
     cancel_reason = models.CharField(max_length=255, blank=True)
 
-    # Bike safety (ignored for cars)
+    # Dispatch: the package and who receives it (bikes only; blank for cars)
+    package_kind = models.CharField(max_length=20, choices=PackageKind.choices, blank=True)
+    package_size = models.CharField(max_length=10, choices=PackageSize.choices, blank=True)
+    package_contents = models.CharField(max_length=120, blank=True, help_text="Optional: what exactly is inside.")
+    package_fragile = models.BooleanField(default=False)
+    recipient_name = models.CharField(max_length=80, blank=True)
+    recipient_phone = models.CharField(max_length=20, blank=True, help_text="E.164, e.g. +2348034125567.")
+    package_collected_at = models.DateTimeField(null=True, blank=True, help_text="Rider confirmed the package at pickup.")
+
+    # Old passenger-bike fields, kept for past trips. No longer used.
     helmet_handed_over_at = models.DateTimeField(null=True, blank=True)
     helmet_returned_at = models.DateTimeField(null=True, blank=True)
 
@@ -186,7 +201,7 @@ class Rating(BaseModel):
     ride = models.ForeignKey(Ride, on_delete=models.CASCADE, related_name="ratings")
     direction = models.CharField(max_length=24, choices=RatingDirection.choices)
     stars = models.PositiveSmallIntegerField()
-    tags = models.JSONField(default=list, blank=True, help_text='e.g. ["Smooth driving", "Clean helmet"]')
+    tags = models.JSONField(default=list, blank=True, help_text='e.g. ["Smooth driving", "Package arrived safe"]')
     comment = models.CharField(max_length=500, blank=True)
 
     class Meta(BaseModel.Meta):

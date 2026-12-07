@@ -6,6 +6,8 @@ Every transition:
   2. stamps the timestamp field,
   3. writes a RideEvent (timeline for support/disputes),
   4. notifies the other party (push; the app also sees it on its next poll).
+
+Cars carry passengers; bikes are the dispatch service and carry packages, so bike messages talk about deliveries.
 """
 from django.db import transaction
 from django.db.models import Avg, F
@@ -22,6 +24,7 @@ from .models import (ACTIVE_STATUSES, PROVIDER_BUSY_STATUSES, CancelledBy, Offer
 
 # from-status -> allowed to-statuses
 TRANSITIONS = {
+    RideStatus.AWAITING_PAYMENT: {RideStatus.SEARCHING, RideStatus.CANCELLED},   # transfer trips: dispatch only after the money arrives
     RideStatus.SCHEDULED: {RideStatus.SEARCHING, RideStatus.CANCELLED},
     RideStatus.SEARCHING: {RideStatus.ACCEPTED, RideStatus.CANCELLED, RideStatus.NO_PROVIDER},
     RideStatus.ACCEPTED: {RideStatus.ARRIVED, RideStatus.CANCELLED, RideStatus.SEARCHING},   # SEARCHING = provider dropped it
@@ -42,6 +45,15 @@ def _customer_notify(ride, title, body):
     notify(ride.customer, title, body, data={"type": "ride_update", "ride_id": str(ride.id), "status": ride.status})
 
 
+def _is_delivery(ride) -> bool:
+    return ride.service == "bike"
+
+
+def _job(ride) -> str:
+    """'trip' for cars, 'delivery' for bikes."""
+    return "delivery" if _is_delivery(ride) else "trip"
+
+
 def _provider_notify(ride, title, body):
     if ride.provider:
         notify(ride.provider.user, title, body, data={"type": "ride_update", "ride_id": str(ride.id), "status": ride.status})
@@ -50,8 +62,12 @@ def _provider_notify(ride, title, body):
 # =========================================================================== customer actions
 @transaction.atomic
 def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_address: str, dropoff_address: str,
-                 pickup_note: str = "", stop_addresses: list[str] | None = None, scheduled_for=None) -> Ride:
-    """Book at the locked quote price. Starts dispatch immediately (or at scheduled time)."""
+                 pickup_note: str = "", stop_addresses: list[str] | None = None, scheduled_for=None,
+                 package: dict | None = None) -> Ride:
+    """
+    Book at the locked quote price. Starts dispatch immediately (or at scheduled time).
+    Bike (dispatch) bookings need the package and recipient: `package`, or an older app's note (see rides/delivery.py).
+    """
     quote = FareQuote.objects.select_for_update().filter(pk=quote_id, customer=customer).select_related("ride_type").first()
     if not quote:
         raise ApiError("quote_not_found", "Get a new fare estimate first.", status_code=404)
@@ -59,10 +75,21 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
         raise Conflict("quote_used", "This fare was already used. Get a new estimate.")
     if quote.expires_at < timezone.now():
         raise Conflict("quote_expired", "This fare has expired. Get a new estimate.")
+    package_fields = {}
+    if quote.ride_type.service == "bike":
+        from .delivery import package_from_request
+        package_fields = package_from_request(package, pickup_note)
     if Ride.objects.filter(customer=customer, status__in=ACTIVE_STATUSES).exists():
         raise Conflict("active_ride_exists", "You already have a ride in progress.")
-    if payment_method == "card" and not card:
-        raise ApiError("card_required", "Choose a saved card or pay with cash.", details={"payment_method_id": ["Required for card payments."]})
+    if payment_method == "card":
+        raise ApiError("method_not_supported", "Card payments are no longer available. Pay with cash, bank transfer or your wallet.",
+                       details={"payment_method": ["Use cash, transfer or wallet."]})
+    if payment_method == "transfer":
+        from apps.payments.paystack import paystack_enabled
+        if not paystack_enabled():
+            raise ApiError("transfer_unavailable", "Bank transfer isn't available yet. Choose cash or wallet.")
+        if scheduled_for:
+            raise ApiError("transfer_not_for_scheduled", "Scheduled trips can be paid in cash or from your wallet.")
     if payment_method == "wallet":
         from apps.payments.services import ensure_wallet
         balance = ensure_wallet(customer).balance_amount
@@ -70,14 +97,18 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
             raise ApiError("insufficient_wallet", "Your wallet balance is too low for this ride.", status_code=402,
                            details={"balance_amount": balance, "required_amount": quote.total_amount})
 
+    if payment_method == "transfer":
+        first_status = RideStatus.AWAITING_PAYMENT     # nobody is dispatched before the money is in escrow
+    else:
+        first_status = RideStatus.SCHEDULED if scheduled_for else RideStatus.SEARCHING
     ride = Ride.objects.create(
         customer=customer, service=quote.ride_type.service, ride_type=quote.ride_type, quote=quote,
-        status=RideStatus.SCHEDULED if scheduled_for else RideStatus.SEARCHING,
+        status=first_status,
         pickup_lat=quote.pickup_lat, pickup_lng=quote.pickup_lng, pickup_address=pickup_address, pickup_note=pickup_note,
         dropoff_lat=quote.dropoff_lat, dropoff_lng=quote.dropoff_lng, dropoff_address=dropoff_address,
         scheduled_for=scheduled_for, distance_m=quote.distance_m, duration_s=quote.duration_s,
         gross_amount=quote.gross_amount, discount_amount=quote.discount_amount, total_amount=quote.total_amount,
-        payment_method=payment_method, card=card,
+        payment_method=payment_method, card=card, **package_fields,
     )
     for i, stop in enumerate(quote.stops or []):
         address = (stop_addresses or [])[i] if stop_addresses and i < len(stop_addresses) else stop.get("address", f"Stop {i + 1}")
@@ -86,9 +117,45 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
     quote.save(update_fields=["used_at", "updated_at"])
     RideEvent.objects.create(ride=ride, event="requested", actor=customer,
                              data={"quote_id": str(quote.id), "total_amount": quote.total_amount, "payment_method": payment_method})
+    if ride.status == RideStatus.AWAITING_PAYMENT:
+        from apps.payments.psp import create_escrow
+        create_escrow(ride)        # Paystack one-time account; if Paystack fails, the whole booking is undone
     if ride.status == RideStatus.SEARCHING:
         dispatch.offer_next(ride)   # inside the same transaction: deterministic, test-friendly
     return ride
+
+
+@transaction.atomic
+def start_after_payment(ride: Ride) -> Ride:
+    """Transfer trip: the money is in escrow (Paystack webhook, re-queried). Now find a driver/rider."""
+    ride = Ride.objects.select_for_update().get(pk=ride.pk)
+    _transition(ride, RideStatus.SEARCHING, None, "payment_received")
+    ride.payment_status = "paid"
+    ride.save()
+    _customer_notify(ride, "Payment received", "Your transfer arrived. Finding you a rider now." if _is_delivery(ride)
+                     else "Your transfer arrived. Finding you a driver now.")
+    dispatch.offer_next(ride)
+    return ride
+
+
+@transaction.atomic
+def cancel_unpaid_transfer_ride(ride: Ride, reason: str) -> Ride:
+    """The transfer never arrived before the account expired."""
+    ride = Ride.objects.select_for_update().get(pk=ride.pk)
+    if ride.status != RideStatus.AWAITING_PAYMENT:
+        return ride
+    _transition(ride, RideStatus.CANCELLED, None, "payment_not_received", reason=reason)
+    ride.cancelled_at, ride.cancelled_by, ride.cancel_reason = timezone.now(), CancelledBy.SYSTEM, reason
+    ride.save()
+    _customer_notify(ride, f"{_job(ride).capitalize()} cancelled", "We didn't receive your transfer in time. If you sent it, it will come back to you.")
+    return ride
+
+
+def _refund_transfer_if_any(ride: Ride, reason: str = "") -> None:
+    """A transfer trip ended without a trip: money that arrived goes back to the customer's wallet."""
+    if ride.payment_method == "transfer":
+        from apps.payments.psp import refund_escrow_to_wallet
+        refund_escrow_to_wallet(ride, reason)
 
 
 def cancellation_fee_if_cancelled_now(ride: Ride) -> int:
@@ -114,7 +181,9 @@ def cancel_by_customer(ride: Ride, reason: str = "") -> Ride:
     if fee:
         from apps.payments.services import charge_cancellation_fee
         charge_cancellation_fee(ride)
-    _provider_notify(ride, "Trip cancelled", "The customer cancelled this trip.")
+    else:
+        _refund_transfer_if_any(ride)
+    _provider_notify(ride, f"{_job(ride).capitalize()} cancelled", f"The customer cancelled this {_job(ride)}.")
     return ride
 
 
@@ -124,6 +193,8 @@ def accept_offer(offer: RideOffer) -> Ride:
     offer = RideOffer.objects.select_for_update().select_related("ride", "provider").get(pk=offer.pk)
     if offer.status != OfferStatus.SENT or offer.expires_at < timezone.now():
         raise Conflict("offer_expired", "This request is no longer available.", details={"offer_status": offer.status})
+    from apps.payments.psp import check_debt_limit
+    check_debt_limit(offer.provider)
     ride = Ride.objects.select_for_update().get(pk=offer.ride_id)
     _transition(ride, RideStatus.ACCEPTED, offer.provider.user, provider_id=offer.provider_id)
     offer.status, offer.responded_at = OfferStatus.ACCEPTED, timezone.now()
@@ -134,8 +205,11 @@ def accept_offer(offer: RideOffer) -> Ride:
     ride.needs_manual_dispatch = False
     ride.save()
     type(offer.provider).objects.filter(pk=offer.provider_id).update(offers_accepted=F("offers_accepted") + 1)
-    who = "driver" if ride.service == "car" else "rider"
-    _customer_notify(ride, f"Your {who} is on the way", f"{offer.provider.user.first_name} · {ride.vehicle.plate_number if ride.vehicle else ''}")
+    plate = ride.vehicle.plate_number if ride.vehicle else ""
+    if _is_delivery(ride):
+        _customer_notify(ride, "Your rider is coming for the package", f"{offer.provider.user.first_name} · {plate}")
+    else:
+        _customer_notify(ride, "Your driver is on the way", f"{offer.provider.user.first_name} · {plate}")
     return ride
 
 
@@ -156,29 +230,36 @@ def arrive(ride: Ride) -> Ride:
     _transition(ride, RideStatus.ARRIVED, ride.provider.user)
     ride.arrived_at = timezone.now()
     ride.save()
-    who = "driver" if ride.service == "car" else "rider"
-    _customer_notify(ride, f"Your {who} is here", f"Check the plate: {ride.vehicle.plate_number if ride.vehicle else ''}")
+    plate = ride.vehicle.plate_number if ride.vehicle else ""
+    if _is_delivery(ride):
+        _customer_notify(ride, "Your rider is at the pickup", f"Hand over the package. Check the plate: {plate}")
+    else:
+        _customer_notify(ride, "Your driver is here", f"Check the plate: {plate}")
     return ride
 
 
 @transaction.atomic
-def confirm_helmet(ride: Ride) -> Ride:
-    """Bikes only: rider confirms the passenger helmet was handed over. Required before start."""
-    if ride.service != "bike":
-        raise Conflict("not_bike_ride", "Helmet checks are only for bike trips.")
+def confirm_package_collected(ride: Ride) -> Ride:
+    """Bikes only: the rider has the package and it's secured. Required before the delivery starts."""
+    ride = Ride.objects.select_for_update().get(pk=ride.pk)
+    if not _is_delivery(ride):
+        raise Conflict("not_delivery", "Only bike deliveries have a package to collect.")
     if ride.status != RideStatus.ARRIVED:
-        raise Conflict("invalid_state", "Confirm the helmet at pickup.", details={"status": ride.status})
-    ride.helmet_handed_over_at = timezone.now()
-    ride.save(update_fields=["helmet_handed_over_at", "updated_at"])
-    RideEvent.objects.create(ride=ride, event="helmet_handed_over", actor=ride.provider.user)
+        raise Conflict("invalid_state", "Confirm the package at the pickup.", details={"status": ride.status})
+    if not ride.package_collected_at:
+        ride.package_collected_at = timezone.now()
+        # Older rider apps check `helmet_handed_over_at` before calling start; keep it in step.
+        ride.helmet_handed_over_at = ride.package_collected_at
+        ride.save(update_fields=["package_collected_at", "helmet_handed_over_at", "updated_at"])
+        RideEvent.objects.create(ride=ride, event="package_collected", actor=ride.provider.user)
     return ride
 
 
 @transaction.atomic
 def start(ride: Ride) -> Ride:
     ride = Ride.objects.select_for_update().get(pk=ride.pk)
-    if ride.service == "bike" and not ride.helmet_handed_over_at:
-        raise Conflict("helmet_check_required", "Confirm the passenger helmet was handed over before starting.")
+    if _is_delivery(ride) and not ride.package_collected_at:
+        raise Conflict("package_not_collected", "Confirm you have the package before starting the delivery.")
     _transition(ride, RideStatus.IN_PROGRESS, ride.provider.user)
     ride.started_at = timezone.now()
     # Waiting charge: minutes beyond the free wait at pickup.
@@ -188,7 +269,10 @@ def start(ride: Ride) -> Ride:
         if waited > 0:
             ride.wait_charge_amount = int(waited // 60) * rule.wait_per_min_amount
     ride.save()
-    _customer_notify(ride, "Trip started", f"Heading to {ride.dropoff_address}")
+    if _is_delivery(ride):
+        _customer_notify(ride, "Package picked up", f"On the way to {ride.recipient_name or ride.dropoff_address}")
+    else:
+        _customer_notify(ride, "Trip started", f"Heading to {ride.dropoff_address}")
     return ride
 
 
@@ -197,6 +281,8 @@ def complete(ride: Ride) -> Ride:
     ride = Ride.objects.select_for_update().get(pk=ride.pk)
     _transition(ride, RideStatus.COMPLETED, ride.provider.user)
     ride.completed_at = timezone.now()
+    if ride.payment_method == "transfer":
+        ride.wait_charge_amount = 0     # the customer paid the agreed amount in advance; nothing can be added after
     ride.gross_amount += ride.wait_charge_amount
     ride.total_amount = ride.gross_amount - ride.discount_amount
     ride.save()
@@ -207,7 +293,11 @@ def complete(ride: Ride) -> Ride:
     settle_completed_ride(ride)
     ride.refresh_from_db()
     body = f"Pay ₦{ride.total_amount / 100:,.0f} in cash" if ride.payment_method == "cash" else "Receipt sent to your email"
-    _customer_notify(ride, "You've arrived", body)
+    if _is_delivery(ride):
+        who = f" to {ride.recipient_name}" if ride.recipient_name else ""
+        _customer_notify(ride, "Package delivered", f"Handed over{who}. {body}")
+    else:
+        _customer_notify(ride, "You've arrived", body)
     return ride
 
 
@@ -225,23 +315,29 @@ def cancel_by_provider(ride: Ride, reason: str = "", no_show: bool = False) -> R
             raise Conflict("no_show_too_early", "You can mark a no-show after the free waiting time.",
                            details={"free_wait_seconds": rule.free_wait_seconds})
         _transition(ride, RideStatus.CANCELLED, provider.user, "no_show")
-        ride.cancelled_at, ride.cancelled_by, ride.cancel_reason = timezone.now(), CancelledBy.PROVIDER, "Customer no-show"
+        ride.cancelled_at, ride.cancelled_by = timezone.now(), CancelledBy.PROVIDER
+        ride.cancel_reason = "Sender not available" if _is_delivery(ride) else "Customer no-show"
         ride.cancellation_fee_amount = rule.cancellation_fee_amount
         ride.save()
         from apps.payments.services import charge_cancellation_fee
         charge_cancellation_fee(ride)
-        _customer_notify(ride, "Trip cancelled", "Your driver/rider waited but couldn't find you. A cancellation fee applies.")
+        if _is_delivery(ride):
+            _customer_notify(ride, "Delivery cancelled", "Your rider waited but nobody handed over the package. A cancellation fee applies.")
+        else:
+            _customer_notify(ride, "Trip cancelled", "Your driver waited but couldn't find you. A cancellation fee applies.")
         return ride
 
     if ride.status not in (RideStatus.ACCEPTED, RideStatus.ARRIVED):
-        raise Conflict("invalid_state", "You can only cancel before the trip starts.", details={"status": ride.status})
+        raise Conflict("invalid_state", f"You can only cancel before the {_job(ride)} starts.", details={"status": ride.status})
     RideEvent.objects.create(ride=ride, event="cancelled_by_provider", actor=provider.user, data={"reason": reason})
     type(provider).objects.filter(pk=provider.pk).update(trips_cancelled=F("trips_cancelled") + 1)
     # Back to searching: the customer isn't charged and keeps the same fare.
     ride.status = RideStatus.SEARCHING
     ride.provider, ride.vehicle, ride.accepted_at, ride.arrived_at = None, None, None, None
+    ride.package_collected_at = ride.helmet_handed_over_at = None
     ride.save()
-    _customer_notify(ride, "Finding you another driver", "Your driver had to cancel. You won't be charged.")
+    who = "rider" if _is_delivery(ride) else "driver"
+    _customer_notify(ride, f"Finding you another {who}", f"Your {who} had to cancel. You won't be charged.")
     dispatch.offer_next(ride)   # inside the same transaction: deterministic, test-friendly
     return ride
 
@@ -250,9 +346,9 @@ def cancel_by_provider(ride: Ride, reason: str = "", no_show: bool = False) -> R
 @transaction.atomic
 def rate(ride: Ride, direction: str, stars: int, tags: list[str], comment: str) -> Rating:
     if ride.status != RideStatus.COMPLETED:
-        raise Conflict("invalid_state", "You can rate after the trip is completed.")
+        raise Conflict("invalid_state", f"You can rate after the {_job(ride)} is completed.")
     if Rating.objects.filter(ride=ride, direction=direction).exists():
-        raise Conflict("already_rated", "You've already rated this trip.")
+        raise Conflict("already_rated", f"You've already rated this {_job(ride)}.")
     rating = Rating.objects.create(ride=ride, direction=direction, stars=stars, tags=tags, comment=comment)
     if direction == RatingDirection.CUSTOMER_TO_PROVIDER:
         agg = Rating.objects.filter(ride__provider=ride.provider, direction=direction).aggregate(a=Avg("stars"))
@@ -291,12 +387,14 @@ def manual_assign(ride: Ride, provider, staff_user) -> RideOffer:
 def cancel_by_staff(ride: Ride, staff_user, reason: str) -> Ride:
     ride = Ride.objects.select_for_update().get(pk=ride.pk)
     if ride.status == RideStatus.IN_PROGRESS:
-        raise Conflict("invalid_state", "A trip in progress can't be cancelled; complete it and refund instead.")
+        raise Conflict("invalid_state", f"A {_job(ride)} in progress can't be cancelled; complete it and refund instead.")
     _transition(ride, RideStatus.CANCELLED, staff_user, "cancelled_by_staff", reason=reason)
     ride.cancelled_at, ride.cancelled_by, ride.cancel_reason = timezone.now(), CancelledBy.STAFF, reason
     ride.needs_manual_dispatch = False
     ride.save()
     RideOffer.objects.filter(ride=ride, status=OfferStatus.SENT).update(status=OfferStatus.WITHDRAWN)
-    _customer_notify(ride, "Trip cancelled", "Our team cancelled this trip. You won't be charged.")
-    _provider_notify(ride, "Trip cancelled", "Our team cancelled this trip.")
+    _refund_transfer_if_any(ride, "Cancelled by our team: your transfer is back in your wallet")
+    job = _job(ride)
+    _customer_notify(ride, f"{job.capitalize()} cancelled", f"Our team cancelled this {job}. You won't be charged.")
+    _provider_notify(ride, f"{job.capitalize()} cancelled", f"Our team cancelled this {job}.")
     return ride

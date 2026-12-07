@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from apps.core.exceptions import ApiError, Conflict
 
+from .constants import COMMISSION_PERCENT
 from .gateway import get_gateway
 from .models import (Incentive, IncentiveAward, LedgerKind, Payment, PaymentPurpose, Payout, PayoutStatus, PromoCode,
                      PromoRedemption, ProviderLedgerEntry, Wallet, WalletTransaction, WalletTxKind)
@@ -91,23 +92,28 @@ def provider_balance(provider) -> int:
 
 
 def commission_for(ride) -> int:
-    from apps.pricing.services import active_rule
-    pct = active_rule(ride.ride_type, ride.city).commission_percent
-    return int((Decimal(ride.gross_amount) * pct / 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    """Chicano's 15% of the fare, rounded half-up to the kobo. Never read from the database or settings."""
+    return commission_on(ride.gross_amount)
+
+
+def commission_on(amount: int) -> int:
+    return int((Decimal(amount) * COMMISSION_PERCENT / 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 # --------------------------------------------------------------------------- ride settlement
 def _charge(ride, purpose: str, amount: int) -> Payment:
-    """Charge the ride's card or wallet. Returns the Payment (status succeeded/failed)."""
+    """Charge the ride's card or wallet. Returns the Payment (status succeeded/failed).
+    Transfer rides: the fare is already in escrow; tips and fees on them come from the wallet."""
     user = ride.customer
-    if ride.payment_method == "wallet":
+    method = "wallet" if ride.payment_method == "transfer" and purpose != PaymentPurpose.RIDE else ride.payment_method
+    if method == "wallet":
         try:
             wallet_post(user, WalletTxKind.RIDE_PAYMENT if purpose == PaymentPurpose.RIDE else WalletTxKind.TIP, -amount, ride=ride)
             return Payment.objects.create(user=user, ride=ride, purpose=purpose, method="wallet", amount=amount, status="succeeded")
         except ApiError as exc:
             return Payment.objects.create(user=user, ride=ride, purpose=purpose, method="wallet", amount=amount, status="failed",
                                           failure_reason=str(exc.detail))
-    if ride.payment_method == "card":
+    if method == "card":
         token = ride.card.gateway_token if ride.card else ""
         result = get_gateway().charge(token, amount, user.email)
         return Payment.objects.create(user=user, ride=ride, purpose=purpose, method="card", amount=amount,
@@ -134,8 +140,27 @@ def settle_completed_ride(ride) -> None:
     if ride.payment_method in ("card", "wallet"):
         payment = _charge(ride, PaymentPurpose.RIDE, ride.total_amount)
         ride.payment_status = "paid" if payment.status == "succeeded" else "failed"
+        if ride.payment_method == "wallet" and payment.status == "succeeded":
+            _journal_wallet_ride(ride)
+    elif ride.payment_method == "transfer":
+        # Paid before the trip started (escrow). Now the provider's 85% is theirs.
+        from .psp import release_escrow_on_completion
+        ride.payment_status = "paid"
+        ride.save(update_fields=["commission_amount", "payment_status", "updated_at"])
+        release_escrow_on_completion(ride)
     ride.save(update_fields=["commission_amount", "payment_status", "updated_at"])
     award_incentives(ride.provider)
+
+
+def _journal_wallet_ride(ride) -> None:
+    """Wallet money is already in Chicano's Paystack balance: move it from the customer to the provider and Chicano."""
+    from .ledger import post_journal
+    from .models import LedgerAccount as A
+    provider_share = ride.gross_amount - ride.commission_amount
+    post_journal("wallet_ride", key=f"wallet_ride:{ride.id}", ride=ride, lines=[
+        (A.CUSTOMER_WALLET, str(ride.customer_id), ride.total_amount),
+        (A.PROVIDER_PAYABLE, str(ride.provider_id), -provider_share),
+        (A.PLATFORM_REVENUE, str(ride.id), provider_share - ride.total_amount)])   # commission minus any promo Chicano funds
 
 
 @transaction.atomic
@@ -155,9 +180,11 @@ def collect_cash(ride) -> None:
 
 @transaction.atomic
 def retry_payment(ride, method: str, card=None) -> None:
-    """Customer fixes a failed card/wallet payment ('Payment failed' screen): try card, wallet or switch to cash."""
+    """Customer fixes a failed payment ('Payment failed' screen): pay from the wallet or switch to cash. Cards are retired."""
     if ride.payment_status != "failed":
         raise Conflict("payment_not_failed", "This ride doesn't have a failed payment.")
+    if method not in ("cash", "wallet"):
+        raise ApiError("method_not_supported", "Pay with cash or your wallet.", details={"payment_method": ["Use cash or wallet."]})
     ride.payment_method = method
     ride.card = card
     if method == "cash":
@@ -167,6 +194,8 @@ def retry_payment(ride, method: str, card=None) -> None:
     payment = _charge(ride, PaymentPurpose.RIDE, ride.total_amount)
     ride.payment_status = "paid" if payment.status == "succeeded" else "failed"
     ride.save(update_fields=["payment_method", "card", "payment_status", "updated_at"])
+    if ride.payment_status == "paid" and method == "wallet":
+        _journal_wallet_ride(ride)
     if ride.payment_status == "failed":
         raise ApiError("payment_failed", payment.failure_reason or "Payment didn't go through.", status_code=402)
 
@@ -195,6 +224,10 @@ def add_tip(ride, amount: int) -> None:
 @transaction.atomic
 def charge_cancellation_fee(ride) -> None:
     """Customer cancelled after the grace period: charge the fee, credit the provider."""
+    if ride.payment_method == "transfer":
+        # The transfer goes back to the wallet first; the fee then comes out of the wallet like any other ride.
+        from .psp import refund_escrow_to_wallet
+        refund_escrow_to_wallet(ride)
     fee = ride.cancellation_fee_amount
     if not fee:
         return
@@ -205,6 +238,11 @@ def charge_cancellation_fee(ride) -> None:
         wallet_post(ride.customer, WalletTxKind.CANCELLATION_FEE, -fee, ride=ride, allow_negative=True)
     if ride.provider:
         ledger(ride.provider, LedgerKind.CANCELLATION_FEE, fee, ride=ride)
+        if ride.payment_method == "transfer":
+            from .ledger import post_journal
+            from .models import LedgerAccount as A
+            post_journal("cancellation_fee", key=f"cancellation_fee:{ride.id}", ride=ride, lines=[
+                (A.CUSTOMER_WALLET, str(ride.customer_id), fee), (A.PROVIDER_PAYABLE, str(ride.provider_id), -fee)])
 
 
 @transaction.atomic
@@ -265,6 +303,15 @@ def earnings_summary(provider, period: str) -> dict:
 
 
 def _bank_snapshot(provider) -> dict:
+    from .paystack import paystack_enabled
+    if paystack_enabled():
+        from .psp import active_bank_account, payout_blocker
+        blocker = payout_blocker(provider)
+        if blocker:
+            raise blocker
+        account = active_bank_account(provider)
+        return {"bank_name": account.bank_name, "bank_account_number": account.account_number,
+                "bank_account_name": account.account_name, "bank_account": account}
     if not (provider.bank_name and provider.bank_account_number and provider.bank_account_name):
         raise Conflict("bank_details_missing", "Add your bank details before cashing out.")
     return {"bank_name": provider.bank_name, "bank_account_number": provider.bank_account_number,
@@ -282,25 +329,39 @@ def request_instant_payout(provider) -> Payout:
     payout = Payout.objects.create(provider=provider, amount=amount, fee_amount=INSTANT_PAYOUT_FEE, method="instant", **_bank_snapshot(provider))
     ledger(provider, LedgerKind.PAYOUT, -amount, payout=payout)
     ledger(provider, LedgerKind.PAYOUT_FEE, -INSTANT_PAYOUT_FEE, payout=payout)
+    _send_after_commit(payout)
     return payout
 
 
-@transaction.atomic
+def _send_after_commit(payout: Payout) -> None:
+    """Paystack mode: send the transfer once the payout row and its ledger entries are safely saved."""
+    if payout.bank_account_id:
+        from .psp import send_payout
+        transaction.on_commit(lambda: send_payout(payout.id))
+
+
 def run_weekly_payouts(staff_user) -> list[Payout]:
-    """Create a payout for every provider with a positive balance and bank details (Super Admin > Payouts > Run)."""
+    """
+    Create a payout for every provider with a positive balance and a payout account (Super Admin > Payouts > Run).
+    One short transaction per provider (not one long lock over everyone), so the run can be repeated safely
+    if it stops half-way: providers already paid have a zero balance and are skipped.
+    """
     from apps.providers.models import ProviderProfile
     created = []
-    for provider in ProviderProfile.objects.select_for_update().filter(status__in=["approved", "suspended"]):
-        balance = provider_balance(provider)
-        if balance < MIN_PAYOUT_AMOUNT:
-            continue
-        try:
-            bank = _bank_snapshot(provider)
-        except Conflict:
-            continue
-        payout = Payout.objects.create(provider=provider, amount=balance, method="scheduled", processed_by=staff_user, **bank)
-        ledger(provider, LedgerKind.PAYOUT, -balance, payout=payout)
-        created.append(payout)
+    for provider_id in ProviderProfile.objects.filter(status__in=["approved", "suspended"]).values_list("id", flat=True):
+        with transaction.atomic():
+            provider = ProviderProfile.objects.select_for_update().get(pk=provider_id)
+            balance = provider_balance(provider)
+            if balance < MIN_PAYOUT_AMOUNT:
+                continue
+            try:
+                bank = _bank_snapshot(provider)
+            except Conflict:
+                continue
+            payout = Payout.objects.create(provider=provider, amount=balance, method="scheduled", processed_by=staff_user, **bank)
+            ledger(provider, LedgerKind.PAYOUT, -balance, payout=payout)
+            _send_after_commit(payout)
+            created.append(payout)
     return created
 
 
@@ -309,6 +370,8 @@ def mark_payout(payout: Payout, status: str, staff_user, reason: str = "") -> Pa
     """Staff (or the bank webhook) marks a payout paid/failed. Failed payouts return money to the balance."""
     if payout.status in (PayoutStatus.PAID, PayoutStatus.FAILED):
         raise Conflict("invalid_state", f"Payout is already {payout.status}.")
+    if staff_user is not None and (payout.paystack_transfer_code or payout.status == PayoutStatus.PROCESSING):
+        raise Conflict("paystack_decides", "This payout was sent through Paystack. Its status updates automatically.")
     payout.status = status
     payout.processed_by = staff_user
     if status == PayoutStatus.PAID:

@@ -12,7 +12,8 @@ class VehicleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Vehicle
         fields = ["id", "kind", "make", "model", "year", "color", "plate_number", "seats", "ride_types",
-                  "has_rider_helmet", "has_passenger_helmet", "has_reflective_vest", "status", "is_active", "created_at"]
+                  "has_rider_helmet", "has_delivery_box", "has_reflective_vest", "has_passenger_helmet",
+                  "status", "is_active", "created_at"]
         read_only_fields = ["id", "kind", "ride_types", "status", "is_active", "created_at"]
 
     def validate_plate_number(self, value):
@@ -39,8 +40,10 @@ class ProviderProfileSerializer(serializers.ModelSerializer):
         fields = ["id", "user", "service", "kind", "status", "status_reason", "city", "date_of_birth", "is_online",
                   "rating_avg", "rating_count", "total_trips", "acceptance_rate", "cancellation_rate",
                   "bank_name", "bank_account_number", "bank_account_name", "active_vehicle", "approved_at"]
+        # Bank fields can't be changed here (spec section 9): a stolen login could redirect payouts.
+        # Paystack mode: POST /provider/bank-account/ (bank name check + SMS code). See ProviderMeView.patch for the first-time case.
         read_only_fields = ["id", "user", "service", "kind", "status", "status_reason", "is_online", "rating_avg",
-                            "rating_count", "total_trips", "approved_at"]
+                            "rating_count", "total_trips", "approved_at", "bank_name", "bank_account_number", "bank_account_name"]
 
     def get_active_vehicle(self, obj) -> dict | None:
         v = obj.vehicles.filter(is_active=True).first()

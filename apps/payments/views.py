@@ -16,7 +16,6 @@ Driver/Rider apps:
     POST /api/v1/provider/payouts/instant/        cash out now (₦100 fee)
     GET  /api/v1/provider/incentives/             bonus progress
 """
-from django.db import transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, status
@@ -28,11 +27,13 @@ from apps.core.permissions import IsApprovedProvider, IsCustomer, IsProvider
 from apps.core.schema import errors
 
 from . import services
-from .gateway import get_gateway
-from .models import Payment, PaymentMethod, WalletTransaction, WalletTxKind
-from .serializers import (AddCardSerializer, EarningsSummarySerializer, IncentiveProgressSerializer, LedgerEntrySerializer,
-                          PaymentMethodSerializer, PayoutSerializer, PromoPublicSerializer, PromoValidateSerializer,
-                          TopUpSerializer, WalletSerializer, WalletTransactionSerializer)
+from .models import PaymentMethod, WalletTransaction
+from .idempotency import idempotent
+from .serializers import (BankAccountConfirmSerializer, BankAccountStartSerializer, BankChallengeSerializer, BankSerializer,
+                          CapabilitiesSerializer, ConsentSerializer, EarningsSummarySerializer, IncentiveProgressSerializer,
+                          LedgerEntrySerializer, PaymentMethodSerializer, PayoutSerializer, PromoPublicSerializer,
+                          PromoValidateSerializer, ProviderBalanceSerializer, VirtualAccountSerializer, WalletSerializer,
+                          WalletTransactionSerializer)
 
 
 # =========================================================================== customer
@@ -62,25 +63,45 @@ class WalletTransactionsView(generics.ListAPIView):
         return super().get(request, *args, **kwargs)
 
 
+def _card_retired():
+    return Response({"error": {"code": "card_retired", "message": "Card payments are no longer available. Top up by bank transfer "
+                                                                  "to your own Chicano account number (Wallet › Top up).", "details": {}}},
+                    status=status.HTTP_410_GONE)
+
+
 class TopUpView(APIView):
     permission_classes = [IsCustomer]
 
-    @extend_schema(tags=["Wallet & payments"], summary="Top up the wallet",
-                   description="**POST /api/v1/wallet/top-up/** · Bearer (customer). Charges a saved card. 402 `payment_failed` if declined.",
-                   request=TopUpSerializer, responses={200: WalletSerializer, **errors(400, 401, 402, 403, 404)})
+    @extend_schema(tags=["Wallet & payments"], summary="Top up the wallet by card (retired)",
+                   description=("**POST /api/v1/wallet/top-up/** · Retired: 410 `card_retired`. "
+                                "Use GET/POST /wallet/funding-account/ and transfer from any bank app."),
+                   request=None, responses={410: None})
     def post(self, request):
-        data = TopUpSerializer(data=request.data)
+        return _card_retired()
+
+
+class FundingAccountView(APIView):
+    permission_classes = [IsCustomer]
+
+    @extend_schema(tags=["Wallet & payments"], summary="My wallet top-up account number",
+                   description=("**GET /api/v1/wallet/funding-account/** · Bearer (customer). `status`: none (not created) | "
+                                "pending (Paystack is assigning it) | active | failed. Any transfer to an active account tops up the wallet."),
+                   responses={200: VirtualAccountSerializer, **errors(401, 403)})
+    def get(self, request):
+        from .psp import get_virtual_account, virtual_account_payload
+        return Response(virtual_account_payload(get_virtual_account(request.user, "wallet")))
+
+    @extend_schema(tags=["Wallet & payments"], summary="Create my wallet top-up account number",
+                   description=("**POST /api/v1/wallet/funding-account/** · Bearer (customer) · body `{consent: true}` · Idempotency-Key. "
+                                "Only after the customer agreed: Paystack creates the account with their name and phone number. "
+                                "400 `consent_required`, `name_required`, `payments_unavailable`; 502 `payment_provider_unavailable`."),
+                   request=ConsentSerializer, responses={200: VirtualAccountSerializer, **errors(400, 401, 403, 502)})
+    @idempotent
+    def post(self, request):
+        from .psp import create_virtual_account, virtual_account_payload
+        data = ConsentSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        card = get_object_or_404(PaymentMethod, pk=data.validated_data["payment_method_id"], user=request.user)
-        amount = data.validated_data["amount"]
-        result = get_gateway().charge(card.gateway_token, amount, request.user.email)
-        Payment.objects.create(user=request.user, purpose="topup", method="card", amount=amount,
-                               status="succeeded" if result.ok else "failed", gateway_reference=result.reference,
-                               failure_reason=result.failure_reason)
-        if not result.ok:
-            raise ApiError("payment_failed", result.failure_reason or "Your card was declined.", status_code=402)
-        services.wallet_post(request.user, WalletTxKind.TOPUP, amount, reference=result.reference)
-        return Response(WalletSerializer(services.ensure_wallet(request.user)).data)
+        return Response(virtual_account_payload(create_virtual_account(request.user, "wallet", data.validated_data["consent"])))
 
 
 class PaymentMethodListView(APIView):
@@ -92,21 +113,11 @@ class PaymentMethodListView(APIView):
     def get(self, request):
         return Response(PaymentMethodSerializer(request.user.payment_methods.order_by("-is_default", "-created_at"), many=True).data)
 
-    @extend_schema(tags=["Wallet & payments"], summary="Save a card",
-                   description=("**POST /api/v1/wallet/payment-methods/** · Bearer (customer).\n\n"
-                                "Tokenise the card in the app with the gateway (Paystack) first and send the token + display details. "
-                                "Card numbers and CVV must never reach this API."),
-                   request=AddCardSerializer, responses={201: PaymentMethodSerializer, **errors(400, 401, 403)})
+    @extend_schema(tags=["Wallet & payments"], summary="Save a card (retired)",
+                   description="**POST /api/v1/wallet/payment-methods/** · Retired: 410 `card_retired`. Customers pay by cash, bank transfer or wallet.",
+                   request=None, responses={410: None})
     def post(self, request):
-        data = AddCardSerializer(data=request.data)
-        data.is_valid(raise_exception=True)
-        v = data.validated_data
-        with transaction.atomic():
-            make_default = v.pop("make_default") or not request.user.payment_methods.exists()
-            if make_default:
-                request.user.payment_methods.update(is_default=False)
-            card = PaymentMethod.objects.create(user=request.user, gateway=get_gateway().name, is_default=make_default, **v)
-        return Response(PaymentMethodSerializer(card).data, status=status.HTTP_201_CREATED)
+        return _card_retired()
 
 
 class PaymentMethodDeleteView(APIView):
@@ -182,9 +193,11 @@ class InstantPayoutView(APIView):
     permission_classes = [IsApprovedProvider]
 
     @extend_schema(tags=["Provider earnings"], summary="Cash out now",
-                   description=("**POST /api/v1/provider/payouts/instant/** · Bearer (approved driver/rider). Sends the whole balance "
-                                "minus a ₦100 fee. 409 `balance_too_low`, `bank_details_missing`."),
+                   description=("**POST /api/v1/provider/payouts/instant/** · Bearer (approved driver/rider) · Idempotency-Key. Sends the "
+                                "whole balance minus a ₦100 fee to the one verified payout account (Paystack transfer). "
+                                "409 `balance_too_low`, `bank_details_missing`, `bank_account_under_review`, `payout_on_hold`."),
                    request=None, responses={201: PayoutSerializer, **errors(401, 403, 409)})
+    @idempotent
     def post(self, request):
         return Response(PayoutSerializer(services.request_instant_payout(request.user.provider_profile)).data, status=status.HTTP_201_CREATED)
 
@@ -197,3 +210,95 @@ class IncentivesView(APIView):
                    responses={200: IncentiveProgressSerializer(many=True), **errors(401, 403)})
     def get(self, request):
         return Response(IncentiveProgressSerializer(services.incentive_progress(request.user.provider_profile), many=True).data)
+
+
+# =========================================================================== Paystack: shared + provider
+class CapabilitiesView(APIView):
+    @extend_schema(tags=["Wallet & payments"], summary="Payment features switched on",
+                   description=("**GET /api/v1/payments/capabilities/** · Bearer (any signed-in user). The apps read this after sign-in "
+                                "and show only the features that are on. `commission_percent` is always 15."),
+                   responses={200: CapabilitiesSerializer, **errors(401)})
+    def get(self, request):
+        from .psp import capabilities
+        return Response(capabilities())
+
+
+class BanksView(APIView):
+    @extend_schema(tags=["Wallet & payments"], summary="Nigerian banks (for the payout account)",
+                   description="**GET /api/v1/payments/banks/** · Bearer. Paystack's bank list, cached 24 h: `[{code, name}]`.",
+                   responses={200: BankSerializer(many=True), **errors(400, 401, 502)})
+    def get(self, request):
+        from .psp import banks
+        return Response(banks())
+
+
+class ProviderBalanceView(APIView):
+    permission_classes = [IsProvider]
+
+    @extend_schema(tags=["Provider earnings"], summary="My balance and debt",
+                   description=("**GET /api/v1/provider/balance/** · Bearer (driver/rider). `debt_amount` is commission owed from cash trips; "
+                                "above `debt_limit_amount` you can't go online or accept trips (409 `debt_limit_reached`)."),
+                   responses={200: ProviderBalanceSerializer, **errors(401, 403)})
+    def get(self, request):
+        from .psp import provider_money
+        return Response(provider_money(request.user.provider_profile))
+
+
+class RepaymentAccountView(APIView):
+    permission_classes = [IsProvider]
+
+    @extend_schema(tags=["Provider earnings"], summary="My repayment account number",
+                   description=("**GET /api/v1/provider/repayment-account/** · Bearer (driver/rider). Your own account number for "
+                                "paying the commission you owe. `status`: none | pending | active | failed."),
+                   responses={200: VirtualAccountSerializer, **errors(401, 403)})
+    def get(self, request):
+        from .psp import get_virtual_account, virtual_account_payload
+        return Response(virtual_account_payload(get_virtual_account(request.user, "repayment")))
+
+    @extend_schema(tags=["Provider earnings"], summary="Create my repayment account number",
+                   description="**POST /api/v1/provider/repayment-account/** · body `{consent: true}` · Idempotency-Key.",
+                   request=ConsentSerializer, responses={200: VirtualAccountSerializer, **errors(400, 401, 403, 502)})
+    @idempotent
+    def post(self, request):
+        from .psp import create_virtual_account, virtual_account_payload
+        data = ConsentSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return Response(virtual_account_payload(create_virtual_account(request.user, "repayment", data.validated_data["consent"])))
+
+
+class BankAccountStartView(APIView):
+    permission_classes = [IsProvider]
+    throttle_scope = "bank_account"
+
+    @extend_schema(tags=["Provider earnings"], summary="Add or change my payout account (step 1)",
+                   description=("**POST /api/v1/provider/bank-account/** · Bearer (driver/rider) · Idempotency-Key. Paystack checks the "
+                                "account with the bank and returns the name on it; we text a code to the registered phone. "
+                                "400 `account_not_found`, `validation_error`; 409 `bank_account_in_use`; 502 `payment_provider_unavailable`."),
+                   request=BankAccountStartSerializer, responses={200: BankChallengeSerializer, **errors(400, 401, 403, 409, 502)})
+    @idempotent
+    def post(self, request):
+        from .psp import start_bank_account
+        data = BankAccountStartSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return Response(BankChallengeSerializer(start_bank_account(request.user.provider_profile, data.validated_data["bank_code"],
+                                                                   data.validated_data["account_number"])).data)
+
+
+class BankAccountConfirmView(APIView):
+    permission_classes = [IsProvider]
+    throttle_scope = "bank_account"
+
+    @extend_schema(tags=["Provider earnings"], summary="Confirm my payout account (step 2)",
+                   description=("**POST /api/v1/provider/bank-account/confirm/** · Bearer (driver/rider) · Idempotency-Key. With the SMS "
+                                "code. The old account is retired; payouts pause for 48 hours after a change; an SMS goes to the phone. "
+                                "400 `otp_invalid`, `otp_expired`, `otp_locked`; 409 `challenge_expired`."),
+                   request=BankAccountConfirmSerializer, responses={200: None, **errors(400, 401, 403, 409, 502)})
+    @idempotent
+    def post(self, request):
+        from apps.providers.serializers import ProviderProfileSerializer
+
+        from .psp import confirm_bank_account
+        data = BankAccountConfirmSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        provider = confirm_bank_account(request.user.provider_profile, data.validated_data["challenge_id"], data.validated_data["otp"])
+        return Response(ProviderProfileSerializer(provider, context={"request": request}).data)

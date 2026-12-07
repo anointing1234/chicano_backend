@@ -33,6 +33,8 @@ _DESCRIPTIONS = {
     403: ("Authenticated but not allowed (wrong role, suspended account, or not your record)", {"code": "permission_denied", "message": "You don't have access to this.", "details": {}}),
     404: ("Record not found (or not visible to you)", {"code": "not_found", "message": "We couldn't find that.", "details": {}}),
     409: ("Action not allowed in the record's current state", {"code": "invalid_state", "message": "This ride can no longer be cancelled.", "details": {"status": "completed"}}),
+    422: ("The Idempotency-Key was already used for a different request", {"code": "idempotency_key_reused", "message": "This request key was already used for something else.", "details": {}}),
+    502: ("The payment provider (Paystack) didn't answer. Safe to retry with the same Idempotency-Key.", {"code": "payment_provider_unavailable", "message": "Our payment partner isn't responding. Please try again in a minute.", "details": {}}),
     429: ("Too many requests", {"code": "throttled", "message": "Too many attempts. Please wait a moment and try again.", "details": {"retry_after_seconds": 42}}),
 }
 

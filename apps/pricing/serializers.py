@@ -17,6 +17,7 @@ class FareRuleSerializer(serializers.ModelSerializer):
         fields = ["id", "ride_type", "ride_type_code", "city", "base_amount", "per_km_amount", "per_min_amount", "minimum_amount",
                   "booking_fee_amount", "cancellation_fee_amount", "cancellation_grace_seconds", "free_wait_seconds",
                   "wait_per_min_amount", "commission_percent", "is_active"]
+        read_only_fields = ["commission_percent"]   # fixed at 15% (apps.payments.constants)
 
 
 class ServiceZoneSerializer(serializers.ModelSerializer):

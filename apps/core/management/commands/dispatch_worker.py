@@ -6,7 +6,11 @@ every `interval` seconds it calls `apps.rides.dispatch.tick()`, which
     * expires unanswered 15 s offers and offers the ride to the next driver/rider,
     * starts scheduled rides 15 minutes before pickup,
     * retries rides still searching, and
-    * marks searches older than 10 minutes as `no_provider`.
+    * marks searches older than 10 minutes as `no_provider`,
+and once a minute calls `apps.payments.jobs.payments_tick()`, which
+    * cancels transfer trips whose Paystack account expired unpaid (after asking Paystack once more),
+    * checks payouts stuck in `processing` with Paystack, and
+    * deletes Idempotency-Key records older than 24 hours.
 
 The API also calls tick() lazily while apps poll, so local development works without this,
 but in production run exactly ONE worker so offers expire on time even when nobody polls.
@@ -23,6 +27,7 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from apps.providers.models import ProviderProfile
+from apps.payments.jobs import payments_tick
 from apps.rides import dispatch
 
 log = logging.getLogger(__name__)
@@ -44,6 +49,7 @@ class Command(BaseCommand):
             self.stderr.write("--keep-demo-fresh is ignored because DEBUG is off.")
             keep_fresh = False
         self.stdout.write(self.style.SUCCESS(f"dispatch_worker running every {opts['interval']}s (Ctrl+C to stop)"))
+        next_payments = 0.0
         while True:
             close_old_connections()          # long-running process: drop dead DB connections between cycles
             try:
@@ -53,6 +59,12 @@ class Command(BaseCommand):
                 dispatch.tick()
             except Exception:                 # never let one bad cycle kill the worker
                 log.exception("dispatch tick failed")
+            if time.monotonic() >= next_payments:
+                next_payments = time.monotonic() + 60
+                try:
+                    payments_tick()           # expire unpaid transfer trips, check stuck payouts (Paystack)
+                except Exception:
+                    log.exception("payments tick failed")
             if opts["once"]:
                 return
             time.sleep(opts["interval"])
