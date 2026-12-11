@@ -19,13 +19,9 @@ NAV = [
     ("People", [
         ("overview", "dashboard:overview", "", "Overview", "grid", "overview", None),
         ("users", "dashboard:customers", "", "Users", "people", "users.view", None),
-<<<<<<< HEAD
-        ("riders", "dashboard:providers", "service=bike", "Riders · bikes", "bike", "providers.view", None),
-        ("drivers", "dashboard:providers", "service=car", "Drivers · cars", "car", "providers.view", None),
-=======
         ("riders", "dashboard:providers", "kind=bike", "Riders · bikes", "bike", "providers.view", None),
         ("drivers", "dashboard:providers", "kind=car", "Drivers · cars", "car", "providers.view", None),
->>>>>>> 2c55045 (commited)
+        ("haulers", "dashboard:providers", "kind=haul", "Haulage · trucks", "truck", "providers.view", None),
         ("fleet", "dashboard:driver_dashboard", "", "Fleet", "wrench", "providers.view", None),
         ("documents", "dashboard:documents", "", "Documents", "doc", "providers.approve", "documents"),
     ]),
@@ -33,6 +29,8 @@ NAV = [
         ("trips", "dashboard:trips", "", "Trips", "route", "rides.view", None),
         ("dispatch", "dashboard:dispatch", "", "Dispatch", "radar", "dispatch", "dispatch"),
         ("support", "dashboard:support", "", "Support", "headset", "support", "support"),
+        ("chat", "dashboard:chat", "", "Live chat", "message", "support", "chat"),
+        ("calls", "dashboard:calls", "", "Calls", "phone", "support", None),
     ]),
     ("Money & growth", [
         ("payments", "dashboard:payments", "", "Payments", "card", "payments.view", None),
@@ -54,6 +52,7 @@ ACTIVE_FOR = {
     "documents": "documents", "document_review": "documents",
     "trips": "trips", "trip_detail": "trips",
     "dispatch": "dispatch", "dispatch_assign": "dispatch",
+    "chat": "chat", "chat_thread": "chat", "calls": "calls",
     "support": "support", "ticket_detail": "support", "lost_items": "support", "broadcasts": "support",
     "payments": "payments", "payouts": "payouts",
     "promotions": "promotions", "promo_new": "promotions", "promo_edit": "promotions",
@@ -76,6 +75,8 @@ def _counts(user) -> dict:
         out["dispatch"] = Ride.objects.filter(status="searching", needs_manual_dispatch=True).count()
     if has_area(user, "support"):
         out["support"] = SupportTicket.objects.exclude(status__in=["resolved", "closed"]).count()
+        from apps.support.models import WebChat
+        out["chat"] = WebChat.objects.filter(status="open", staff_unread__gt=0).count()   # website chats waiting for a reply
     return out
 
 
@@ -91,6 +92,9 @@ def _alerts(user):
         items.append(("Open SOS alerts", SOSAlert.objects.filter(status="open").count(), reverse("dashboard:support") + "?tab=sos", "alert", True))
         items.append(("Unassigned tickets", SupportTicket.objects.filter(status="open", assigned_to__isnull=True).count(),
                       reverse("dashboard:support") + "?assigned=none", "headset", False))
+        from apps.support.models import WebChat
+        items.append(("Website chats waiting for a reply", WebChat.objects.filter(status="open", staff_unread__gt=0).count(),
+                      reverse("dashboard:chat"), "message", True))
     if has_area(user, "dispatch"):
         items.append(("Rides needing manual dispatch", Ride.objects.filter(status="searching", needs_manual_dispatch=True).count(),
                       reverse("dashboard:dispatch"), "radar", True))
@@ -116,21 +120,12 @@ def dashboard(request):
     url_name = match.url_name if match else ""
     active = ACTIVE_FOR.get(url_name, "")
     if url_name in ("providers", "provider_detail", "provider_status", "provider_approve"):
-<<<<<<< HEAD
-        kind = request.session.get(SESSION_SERVICE_KEY) if url_name == "providers" else None
-        if url_name != "providers":
-            from apps.providers.models import ProviderProfile
-            pk = match.kwargs.get("pk") if match else None
-            kind = ProviderProfile.objects.filter(pk=pk).values_list("service", flat=True).first() if pk else None
-        active = {"bike": "riders", "car": "drivers"}.get(kind, "")
-=======
         kind = request.GET.get("kind")
         if not kind and url_name != "providers":
             from apps.providers.models import ProviderProfile
             pk = match.kwargs.get("pk") if match else None
             kind = ProviderProfile.objects.filter(pk=pk).values_list("service", flat=True).first() if pk else None
-        active = "riders" if kind == "bike" else "drivers"
->>>>>>> 2c55045 (commited)
+        active = {"bike": "riders", "haul": "haulers"}.get(kind, "drivers")
 
     counts = _counts(user)
     groups, page_label = [], "Dashboard"
@@ -159,7 +154,7 @@ def dashboard(request):
         "nav_active": active,
         "page_label": page_label,
         "service": service,
-        "service_scope": {"all": "Cars + Bikes", "car": "Cars", "bike": "Bikes"}.get(service, "Cars + Bikes"),
+        "service_scope": {"all": "All services", "car": "Cars", "bike": "Bikes", "haul": "Haulage"}.get(service, "All services"),
         "staff_scope": "full access" if role == "super_admin" else "role access",
         "alerts": alerts,
         "alerts_total": sum(a["count"] for a in alerts),

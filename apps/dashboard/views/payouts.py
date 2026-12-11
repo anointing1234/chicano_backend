@@ -48,7 +48,7 @@ def payout_list(request):
         return render(request, "dashboard/payouts.html", ctx)
 
     # ---- the batch board (A08): the latest weekly run by default, ?batch=all for every payout
-    svc = request.GET.get("svc") if request.GET.get("svc") in ("car", "bike") else None
+    svc = request.GET.get("svc") if request.GET.get("svc") in ("car", "bike", "haul") else None
     status, bank = request.GET.get("status", ""), request.GET.get("bank", "")
     latest = payouts.filter(method="scheduled").order_by("-created_at").first()
     batch_all = request.GET.get("batch") == "all" or not latest
@@ -84,7 +84,7 @@ def payout_list(request):
     ctx.update(page=page, status=status, statuses=PayoutStatus.choices, svc=svc or "", bank=bank,
                banks=sorted(set(batch.values_list("bank_name", flat=True))), batch_all=batch_all, latest=latest,
                k={"total": metrics.short_naira(batch.aggregate(s=Sum("amount"))["s"] or 0),
-                  "split": f"{by.get('car', 0):,} drivers · {by.get('bike', 0):,} riders",
+                  "split": f"{by.get('car', 0):,} drivers · {by.get('bike', 0):,} riders" + (f" · {by['haul']:,} haulage" if by.get("haul") else ""),
                   "paid": counts.get("paid", 0), "paid_pct": f"{100 * counts.get('paid', 0) / n_batch:.1f}%" if n_batch else "—",
                   "failed": counts.get("failed", 0), "on_hold": counts.get("on_hold", 0),
                   "pending": counts.get("pending", 0) + counts.get("processing", 0),

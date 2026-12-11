@@ -23,7 +23,7 @@ from apps.providers.services import onboarding_checklist
 from apps.staff import services
 
 from .. import metrics
-from ..access import SESSION_SERVICE_KEY, apply_sort, back, current_service, paginate, run_action, staff_area
+from ..access import apply_sort, back, current_service, paginate, run_action, staff_area
 from ..forms import ReasonForm, VehicleApproveForm
 
 SORTS = {"name": "user__first_name", "rating": "rating_avg", "trips": "total_trips", "joined": "created_at", "status": "status"}
@@ -31,17 +31,15 @@ SORTS = {"name": "user__first_name", "rating": "rating_avg", "trips": "total_tri
 
 @staff_area("providers.view")
 def provider_list(request):
-    g = request.GET
-    if g.get("kind") in ("car", "bike"):       # old sidebar links (?kind=) now switch the top-bar service
-        request.session[SESSION_SERVICE_KEY] = g["kind"]
     service = current_service(request)
+    g = request.GET
     soon = timezone.localdate() + timedelta(days=30)
     qs = (ProviderProfile.objects.select_related("user")
           .prefetch_related("vehicles")
           .annotate(docs_pending=Count("documents", filter=Q(documents__status=DocumentStatus.PENDING), distinct=True),
                     docs_expiring=Exists(ProviderDocument.objects.filter(provider=OuterRef("pk"), status=DocumentStatus.APPROVED,
                                                                           expires_at__lte=soon))))
-    kind = g.get("kind") if g.get("kind") in ("car", "bike") else None   # sidebar: Riders · bikes / Drivers · cars
+    kind = g.get("kind") if g.get("kind") in ("car", "bike", "haul") else None   # sidebar: Riders · bikes / Drivers · cars
     if kind or service:
         qs = qs.filter(service=kind or service)
     if g.get("status"):
@@ -144,7 +142,7 @@ def document_list(request):
     status, doc_type = request.GET.get("status", "pending"), request.GET.get("doc_type", "")
     if status == "pending" and not request.GET.get("list"):
         first = ProviderDocument.objects.filter(status=DocumentStatus.PENDING)
-        if request.GET.get("svc") in ("car", "bike"):
+        if request.GET.get("svc") in ("car", "bike", "haul"):
             first = first.filter(provider__service=request.GET["svc"])
         elif current_service(request):
             first = first.filter(provider__service=current_service(request))
@@ -188,7 +186,7 @@ def _review_board(request, doc):
     Review board (A06): the pending queue on the left (Service / Type filters), the file in the middle
     (zoom, rotate), checks + expiry date + reject reasons + Reject / Approve on the right.
     """
-    service = request.GET.get("svc") if request.GET.get("svc") in ("car", "bike") else (current_service(request) or "")
+    service = request.GET.get("svc") if request.GET.get("svc") in ("car", "bike", "haul") else (current_service(request) or "")
     doc_type = request.GET.get("type", "")
     queue = ProviderDocument.objects.filter(status=DocumentStatus.PENDING).select_related("provider__user").order_by("created_at")
     if service:

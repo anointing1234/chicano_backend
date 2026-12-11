@@ -6,7 +6,8 @@ from .models import FareQuote, FareRule, RideType, ServiceZone
 class RideTypeSerializer(serializers.ModelSerializer):
     class Meta:
         model = RideType
-        fields = ["id", "code", "service", "name", "description", "seats", "min_vehicle_year", "is_active", "sort_order"]
+        fields = ["id", "code", "service", "name", "description", "seats", "category", "capacity_kg", "min_vehicle_year",
+                  "is_active", "sort_order"]
 
 
 class FareRuleSerializer(serializers.ModelSerializer):
@@ -35,4 +36,4 @@ class FareQuoteSerializer(serializers.ModelSerializer):
     class Meta:
         model = FareQuote
         fields = ["quote_id", "ride_type", "distance_m", "duration_s", "gross_amount", "discount_amount", "total_amount",
-                  "breakdown", "promo_code", "expires_at"]
+                  "breakdown", "helpers_count", "promo_code", "expires_at"]

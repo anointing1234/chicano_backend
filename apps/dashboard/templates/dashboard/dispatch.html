@@ -50,7 +50,7 @@
     {% endif %}
   </section>
 
-  <div class="map-legend floating"><span><i class="avail"></i>Available</span><span><i class="pickup"></i>To pickup</span><span><i class="trip"></i>On trip</span><span><i class="off"></i>Offline</span><span><i class="car-o"></i>Car</span><span><i class="bike-o"></i>Bike</span></div>
+  <div class="map-legend floating"><span><i class="avail"></i>Available</span><span><i class="pickup"></i>To pickup</span><span><i class="trip"></i>On trip</span><span><i class="off"></i>Offline</span><span><i class="car-o"></i>Car</span><span><i class="bike-o"></i>Bike</span><span><i class="haul-o"></i>Truck / bus</span></div>
 </div>
 {% if selected and can.rides_cancel %}{% url 'dashboard:trip_cancel' selected.pk as cancel_url %}
 {% include "dashboard/partials/reason_dialog.html" with id="cancel-req" action=cancel_url heading="Cancel this request?" text="The customer isn't charged and gets a notification." button="Cancel request" danger=True %}{% endif %}

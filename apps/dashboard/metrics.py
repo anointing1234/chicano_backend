@@ -10,7 +10,6 @@ nothing is estimated or hard-coded. Views stay thin: they pick a Period and call
 """
 from datetime import timedelta
 
-from django.utils.text import Truncator
 from django.contrib.auth import get_user_model
 from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import TruncDate
@@ -59,7 +58,7 @@ def bars(rows: list[dict], key: str, fmt=lambda v: f"{v:,}", label_fmt: str = "%
     return out
 
 
-SERVICE_NAMES = {"car": "Cars", "bike": "Bikes"}
+SERVICE_NAMES = {"car": "Cars", "bike": "Bikes", "haul": "Haulage"}
 
 
 def breakdown(rows, label_key: str, value_key: str, fmt=lambda v: f"{v:,}", cls_key: str | None = None) -> list[dict]:
@@ -268,6 +267,16 @@ def _split(qs, field="service"):
     return rows.get("car", 0), rows.get("bike", 0)
 
 
+def _haul(qs, field="service") -> int:
+    """How many rows belong to Chicano Haulage (trucks and buses)."""
+    return qs.filter(**{field: "haul"}).count()
+
+
+def _plus_haul(text: str, n, fmt=lambda v: f"{v:,}") -> str:
+    """Add ' · haulage N' to a 'cars X · bikes Y' description, only when there is haulage activity."""
+    return f"{text} · haulage {fmt(n)}" if n else text
+
+
 def _rate(cancelled, completed):
     total = cancelled + completed
     return round(100 * cancelled / total, 1) if total else None
@@ -277,7 +286,7 @@ HOURS = list(range(6, 21))          # 6a … 8p, like the board
 
 
 def hourly(period: Period, service: str | None, day=None) -> list[dict]:
-    """Completed trips per hour of day (6a–8p), cars vs bikes. `day` = one date, else the whole period."""
+    """Completed trips per hour of day (6a–8p), cars vs bikes vs haulage. `day` = one date, else the whole period."""
     from django.db.models.functions import ExtractHour
     qs = Ride.objects.filter(status=RideStatus.COMPLETED)
     if service:
@@ -294,7 +303,8 @@ def hourly(period: Period, service: str | None, day=None) -> list[dict]:
     out = []
     for h in HOURS:
         label = f"{h % 12 or 12}{'a' if h < 12 else 'p'}"
-        out.append({"hour": h, "label": label, "car": grid.get((h, "car"), 0), "bike": grid.get((h, "bike"), 0)})
+        out.append({"hour": h, "label": label, "car": grid.get((h, "car"), 0), "bike": grid.get((h, "bike"), 0),
+                    "haul": grid.get((h, "haul"), 0)})
     return out
 
 
@@ -351,11 +361,7 @@ def overview_board(period: Period, service: str | None) -> dict:
         hours = int((now - oldest.created_at).total_seconds() // 3600)
         n = over_sla.count()
         attention.append({"tone": "bad", "icon": "alert", "title": f"{n} ticket{'s' if n != 1 else ''} past 24 h SLA",
-<<<<<<< HEAD
-                          "sub": f"Oldest: {Truncator(oldest.subject).chars(32)} · {hours} h", "url": "support", "query": "", "link": "Open", "count": n})
-=======
                           "sub": f"Oldest: {oldest.subject[:22].lower()}, {hours} h", "url": "support", "query": "", "link": "Open", "count": n})
->>>>>>> 2c55045 (commited)
     failed = rides.filter(payment_status="failed")
     if failed.exists():
         n = failed.count()
@@ -369,13 +375,16 @@ def overview_board(period: Period, service: str | None) -> dict:
         d_car, d_bike = _split(docs, "provider__service")
         n = docs.count()
         attention.append({"tone": "amber", "icon": "doc", "title": f"{n} document{'s' if n != 1 else ''} to review",
-                          "sub": f"drivers {d_car} · riders {d_bike}", "url": "documents", "query": "", "link": "Review", "count": n})
+                          "sub": _plus_haul(f"drivers {d_car} · riders {d_bike}", _haul(docs, "provider__service")),
+                          "url": "documents", "query": "", "link": "Review", "count": n})
     waiting = rides.filter(status=RideStatus.SEARCHING, needs_manual_dispatch=True)
     if waiting.exists():
         w_car, w_bike = _split(waiting)
         longest = int((now - waiting.order_by("requested_at").first().requested_at).total_seconds() // 60)
         n = waiting.count()
-        parts = ", ".join(p for p in [f"{w_car} car{'s' if w_car != 1 else ''}" if w_car else "", f"{w_bike} bike{'s' if w_bike != 1 else ''}" if w_bike else ""] if p)
+        w_haul = _haul(waiting)
+        parts = ", ".join(p for p in [f"{w_car} car{'s' if w_car != 1 else ''}" if w_car else "", f"{w_bike} bike{'s' if w_bike != 1 else ''}" if w_bike else "",
+                                      f"{w_haul} haulage" if w_haul else ""] if p)
         attention.append({"tone": "bad", "icon": "radar", "title": f"{n} unassigned request{'s' if n != 1 else ''}",
                           "sub": f"{parts} · longest {longest} min", "url": "dispatch", "query": "", "link": "Dispatch", "count": n})
     failed_payouts = Payout.objects.filter(status="failed")
@@ -388,20 +397,22 @@ def overview_board(period: Period, service: str | None) -> dict:
 
     today = period.key == "today"
     return {
-        "users_now": users_now, "users_desc": f"cars {users_car:,} · bikes {users_bike:,}",
+        "users_now": users_now, "users_desc": _plus_haul(f"cars {users_car:,} · bikes {users_bike:,}",
+                                                         recent.filter(service="haul").values("customer").distinct().count()),
         "users_delta": mk_delta(users_now, recent_y.values("customer").distinct().count()),
-        "online": online.count(), "online_desc": f"drivers {on_car:,} · riders {on_bike:,}",
-        "active": active.count(), "active_desc": f"cars {act_car:,} · bikes {act_bike:,}",
+        "online": online.count(), "online_desc": _plus_haul(f"drivers {on_car:,} · riders {on_bike:,}", _haul(online)),
+        "active": active.count(), "active_desc": _plus_haul(f"cars {act_car:,} · bikes {act_bike:,}", _haul(active)),
         "completed_title": "Completed today" if today else "Completed",
-        "completed": done.count(), "completed_desc": f"cars {done_car:,} · bikes {done_bike:,}",
+        "completed": done.count(), "completed_desc": _plus_haul(f"cars {done_car:,} · bikes {done_bike:,}", _haul(done)),
         "completed_delta": mk_delta(done.count(), done_prev.count()),
         "cancel_rate": f"{rate:.1f}%" if rate is not None else "—",
         "cancel_desc": f"cars {_rate(c_car, done_car) or 0:.1f}% · bikes {_rate(c_bike, done_bike) or 0:.1f}%",
         "cancel_delta": mk_delta(rate, rate_prev, unit="pt", bad_up=True) if rate is not None and rate_prev is not None else None,
         "revenue_title": "Revenue today" if today else "Revenue",
-        "revenue": short_naira(revenue), "revenue_desc": f"cars {short_naira(money.get('car') or 0)} · bikes {short_naira(money.get('bike') or 0)}",
+        "revenue": short_naira(revenue), "revenue_desc": _plus_haul(f"cars {short_naira(money.get('car') or 0)} · bikes {short_naira(money.get('bike') or 0)}",
+                                                                    money.get("haul") or 0, short_naira),
         "revenue_delta": mk_delta(revenue, revenue_prev),
-        "pending": pending.count(), "pending_desc": f"drivers {pend_car:,} · riders {pend_bike:,}",
+        "pending": pending.count(), "pending_desc": _plus_haul(f"drivers {pend_car:,} · riders {pend_bike:,}", _haul(pending)),
         "pending_delta": mk_delta(new_apps, 0, absolute=True, bad_up=True) if new_apps else None,
         "tickets": tickets.count(), "tickets_desc": f"{over_sla.count():,} over 24 h SLA",
         "tickets_delta": mk_delta(new_tickets, 0, absolute=True, bad_up=True) if new_tickets else None,
@@ -452,13 +463,13 @@ def fleet_board(period: Period, service: str | None, pipe: str | None) -> dict:
     def acceptance(svc):
         q = ProviderProfile.objects.filter(service=svc, status=ProviderStatus.APPROVED).aggregate(r=Sum("offers_received"), a=Sum("offers_accepted"))
         return round(100 * q["a"] / q["r"], 1) if q["r"] else None
-    acc_car, acc_bike = acceptance("car"), acceptance("bike")
+    acc_car, acc_bike, acc_haul = acceptance("car"), acceptance("bike"), acceptance("haul")
     TARGET = 85
     payouts = Payout.objects.filter(provider__in=providers, status__in=["pending", "processing"])
 
     # onboarding pipeline: applications from the last 30 days, how far they got
     pipe_qs = ProviderProfile.objects.filter(created_at__gte=now - timedelta(days=30))
-    if pipe in ("car", "bike"):
+    if pipe in ("car", "bike", "haul"):
         pipe_qs = pipe_qs.filter(service=pipe)
     applied = pipe_qs.count()
     with_docs = pipe_qs.filter(documents__isnull=False).distinct().count()
@@ -480,12 +491,16 @@ def fleet_board(period: Period, service: str | None, pipe: str | None) -> dict:
         return f"{v:.1f}%" if v is not None else "—"
     return {
         "on_car": on_car, "on_car_desc": f"of {appr_car:,} approved", "on_bike": on_bike, "on_bike_desc": f"of {appr_bike:,} approved",
-        "pending": pending.count(), "pending_desc": f"drivers {pend_car:,} · riders {pend_bike:,}",
+        "on_haul": _haul(online), "on_haul_desc": f"of {_haul(approved):,} approved",
+        "acc_haul": pct(acc_haul), "acc_haul_tone": acc_haul is not None and acc_haul >= TARGET,
+        "acc_haul_d": mk_delta(acc_haul, TARGET, unit="pt") if acc_haul is not None else None,
+        "pending": pending.count(), "pending_desc": _plus_haul(f"drivers {pend_car:,} · riders {pend_bike:,}", _haul(pending)),
         "pending_delta": mk_delta(new_apps, 0, absolute=True, bad_up=True) if new_apps else None,
         "issues": issues, "issues_desc": f"{soon7.count():,} expiring in 7 days",
         "issues_delta": mk_delta(new_issues, 0, absolute=True, bad_up=True) if new_issues else None,
         "earn_title": "Earnings today" if period.key == "today" else "Earnings",
-        "earned": short_naira(earned), "earned_desc": f"drivers {short_naira(earn.get('car', 0))} · riders {short_naira(earn.get('bike', 0))}",
+        "earned": short_naira(earned), "earned_desc": _plus_haul(f"drivers {short_naira(earn.get('car', 0))} · riders {short_naira(earn.get('bike', 0))}",
+                                                                 earn.get("haul", 0), short_naira),
         "earned_delta": mk_delta(earned, earned_prev),
         "acc_car": pct(acc_car), "acc_car_tone": acc_car is not None and acc_car >= TARGET,
         "acc_bike": pct(acc_bike), "acc_bike_tone": acc_bike is not None and acc_bike >= TARGET, "target": TARGET,

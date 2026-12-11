@@ -36,7 +36,7 @@
         {% for p in page %}
           <tr class="clickable" data-href="{% url 'dashboard:promo_edit' p.pk %}">
             <td><a href="{% url 'dashboard:promo_edit' p.pk %}"><strong class="mono">{{ p.code }}</strong></a><div class="muted small">{{ p.description }}</div></td>
-            <td>{% if p.service %}{% service_tag p.service %}{% else %}<span class="small">Cars + bikes</span>{% endif %}</td>
+            <td>{% if p.service %}{% service_tag p.service %}{% else %}<span class="small">All services</span>{% endif %}</td>
             <td>{% if p.discount_type == "percent" %}{{ p.value }}%{% if p.max_discount_amount %} (max {{ p.max_discount_amount|naira }}){% endif %}{% else %}{{ p.value|naira }}{% endif %}</td>
             <td class="right">{{ p.redemptions_count }}{% if p.usage_limit %} / {{ p.usage_limit }}{% endif %}</td>
             <td class="right">{{ p.spent_amount|naira }}{% if p.budget_amount %} / {{ p.budget_amount|naira }}{% endif %}</td>

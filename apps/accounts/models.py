@@ -134,6 +134,8 @@ class AppKind(models.TextChoices):
     USER_BIKES = "user_bikes", "User app · Bikes"
     DRIVER_CARS = "driver_cars", "Driver app · Cars"
     RIDER_BIKES = "rider_bikes", "Rider app · Bikes"
+    USER_HAUL = "user_haul", "Chicano Haulage"
+    DRIVER_HAUL = "driver_haul", "Chicano Haulage Driver"
 
 
 class Device(BaseModel):

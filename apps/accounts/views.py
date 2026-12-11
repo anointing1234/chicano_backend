@@ -130,7 +130,7 @@ class OtpVerifyView(APIView):
             if user.status != "active":
                 raise ApiError("account_suspended", "Your account is on hold. Contact support.", status_code=403,
                                details={"status": user.status, "reason": user.status_reason})
-            if data.validated_data["app"] in (AppKind.USER_CARS, AppKind.USER_BIKES):
+            if data.validated_data["app"] in (AppKind.USER_CARS, AppKind.USER_BIKES, AppKind.USER_HAUL):
                 from apps.customers.services import ensure_customer_profile   # local import: avoid app cycles
                 ensure_customer_profile(user)
             user.last_login = timezone.now()

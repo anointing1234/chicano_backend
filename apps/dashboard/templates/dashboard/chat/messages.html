@@ -1,0 +1,11 @@
+{# Chat lines; used for the first render and for the new lines chat.js appends. #}
+{% for m in thread %}
+{% if m.sender == "system" %}
+<div class="wmsg system" data-id="{{ m.id }}"><span>{{ m.text }}</span></div>
+{% else %}
+<div class="wmsg {{ m.sender }}" data-id="{{ m.id }}">
+  <div class="wmsg-bubble">{{ m.text|linebreaksbr }}</div>
+  <div class="wmsg-meta">{% if m.sender == "agent" %}{{ m.agent.first_name|default:"Chicano team" }} · {% endif %}<time datetime="{{ m.created_at|date:'c' }}">{{ m.created_at|date:"H:i" }}</time></div>
+</div>
+{% endif %}
+{% endfor %}

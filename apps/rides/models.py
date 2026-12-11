@@ -125,6 +125,12 @@ class Ride(BaseModel):
     recipient_phone = models.CharField(max_length=20, blank=True, help_text="E.164, e.g. +2348034125567.")
     package_collected_at = models.DateTimeField(null=True, blank=True, help_text="Rider confirmed the package at pickup.")
 
+    # Haulage (service="haul"): what is moved, or how many people travel. See apps/rides/haulage.py.
+    cargo_description = models.CharField(max_length=160, blank=True)
+    cargo_weight_kg = models.PositiveIntegerField(null=True, blank=True)
+    helpers_count = models.PositiveSmallIntegerField(default=0)
+    passengers = models.PositiveSmallIntegerField(null=True, blank=True)
+
     # Old passenger-bike fields, kept for past trips. No longer used.
     helmet_handed_over_at = models.DateTimeField(null=True, blank=True)
     helmet_returned_at = models.DateTimeField(null=True, blank=True)

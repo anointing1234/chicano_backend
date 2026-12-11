@@ -4,7 +4,7 @@
   <a class="req-card{% if selected and selected.pk == r.pk %} selected{% endif %}" href="?ride={{ r.pk }}{% if f.ride_type %}&ride_type={{ f.ride_type }}{% endif %}#assign"{% if selected and selected.pk == r.pk %} aria-current="true"{% endif %}>
     <div class="top"><span class="mono">{{ r|trip_ref }}</span><span class="badge {% if r.wait_s >= 300 %}badge-bad{% else %}badge-amber{% endif %} nodot sm">Waiting {{ r.wait_label }}</span></div>
     <div class="t">{{ r.pickup_address|truncatechars:22 }} → {{ r.dropoff_address|truncatechars:22 }}</div>
-    <div class="s">{% if r.service == "bike" %}Bike{% else %}Car{% endif %} · {{ r.ride_type.name }}{% if r.declines %} · {{ r.declines }} decline{{ r.declines|pluralize }}{% endif %} · {{ r.customer.full_name|default:"Customer" }}{% if r.needs_manual_dispatch %} · <b style="color:var(--bad)">needs you</b>{% endif %}</div>
+    <div class="s">{% if r.service == "bike" %}Bike{% elif r.service == "haul" %}Haulage{% else %}Car{% endif %} · {{ r.ride_type.name }}{% if r.scheduled_for %} · for {{ r.scheduled_for|date:"D j M, H:i" }}{% endif %}{% if r.declines %} · {{ r.declines }} decline{{ r.declines|pluralize }}{% endif %} · {{ r.customer.full_name|default:"Customer" }}{% if r.needs_manual_dispatch %} · <b style="color:var(--bad)">needs you</b>{% endif %}</div>
   </a>
 {% empty %}
   <div class="card tight">{% include "dashboard/partials/empty.html" with title="No one is waiting" text="New requests appear here within seconds." icon="check-circle" tone="good" %}</div>

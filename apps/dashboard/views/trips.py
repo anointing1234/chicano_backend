@@ -107,6 +107,9 @@ def trip_list(request):
 
 
 EVENT_STYLE = {   # RideEvent.event -> (title, timeline colour)
+    "call_started": ("In-app call placed", "c-grey"), "call_answered": ("Call answered", "c-blue"),
+    "call_ended": ("Call ended", "c-grey"), "call_missed": ("Missed call", "c-orange"),
+    "call_declined": ("Call declined", "c-grey"), "call_cancelled": ("Call cancelled before answer", "c-grey"),
     "requested": ("Requested", "c-grey"), "offer_sent": ("Offer sent", "c-grey"), "offer_declined": ("Offer declined", "c-grey"),
     "offer_expired": ("Offer expired", "c-grey"), "manual_assign": ("Assigned by staff", "c-blue"),
     "accepted": ("{who} assigned", "c-blue"), "arrived": ("{who} at pickup", "c-blue"),
@@ -121,7 +124,8 @@ EVENT_STYLE = {   # RideEvent.event -> (title, timeline colour)
 def _timeline(ride) -> list[dict]:
     """The ride's events, oldest first, in plain words with a detail line (A03 'Event timeline')."""
     who = "Rider" if ride.service == "bike" else "Driver"
-    words = {"who": who, "lower": who.lower(), "started": "Delivery started" if ride.service == "bike" else "Trip started",
+    words = {"who": who, "lower": who.lower(),
+             "started": {"bike": "Delivery started", "haul": "Job started"}.get(ride.service, "Trip started"),
              "noshow": "Sender not available" if ride.service == "bike" else "Customer no-show"}
     out = []
     for e in ride.events.select_related("actor").order_by("created_at"):
@@ -138,6 +142,9 @@ def _timeline(ride) -> list[dict]:
                 plate = prov.vehicles.filter(is_active=True).values_list("plate_number", flat=True).first() or ""
                 km = f" · {float(d['km']):.1f} km away" if d.get("km") else ""
                 sub = f"{prov.user.first_name} {prov.user.last_name[:1]}.{f' · {plate}' if plate else ''}{km}"
+        elif e.event.startswith("call_"):
+            caller = "Customer" if d.get("caller_role") == "customer" else who
+            sub = f"{caller} called" + (f" · {int(d['duration_s']) // 60}:{int(d['duration_s']) % 60:02d} talk time" if d.get("duration_s") else "")
         elif e.event == "arrived":
             sub = f"Pickup: {ride.pickup_address}"
         elif e.event in ("package_collected", "helmet_handed_over") and ride.package_kind:
@@ -178,6 +185,7 @@ def trip_detail(request, pk):
         "ratings": ride.ratings.all(), "stops": ride.stops.all(),
         "payments": ride.payments.order_by("-created_at"),
         "tickets": ride.tickets.order_by("-created_at"),
+        "calls": ride.calls.select_related("caller", "callee").order_by("-created_at"),
         "refundable": refundable,
         "can_refund_now": ride.status in (RideStatus.COMPLETED, RideStatus.CANCELLED) and refundable > 0,
         "can_cancel_now": ride.status in (RideStatus.SCHEDULED, RideStatus.SEARCHING, RideStatus.ACCEPTED, RideStatus.ARRIVED),

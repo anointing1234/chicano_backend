@@ -17,35 +17,17 @@
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Figtree:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
   {% block head %}{% endblock %}
-<<<<<<< HEAD
-  <link rel="stylesheet" href="{% static 'dashboard/dashboard.css' %}?v=9">
-  {# Mobile safety rules, inline so they apply even when an older dashboard.css is still cached or collected. #}
-  <style>
-    @media (max-width: 1023px) {
-      html, body { max-width: 100%; overflow-x: clip; }
-      .main, .content, .card, .table-wrap { min-width: 0; max-width: 100%; }
-      .table.responsive:not(.tablet-compact) td { overflow-wrap: anywhere; }
-      .table.responsive:not(.tablet-compact) td > *, .table.responsive:not(.tablet-compact) .cell > * { min-width: 0; max-width: 100%; }
-      .table.responsive:not(.tablet-compact) td > .route, .table.responsive:not(.tablet-compact) td > .cell { justify-self: stretch; width: 100%; }
-      .route { max-width: none; }
-      .route span, .table .route span { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; overflow-wrap: anywhere; }
-      .table.responsive:not(.tablet-compact) td::before { overflow-wrap: normal; word-break: normal; }
-      .filters input[type=date] { min-width: 0; max-width: 100%; }
-    }
-  </style>
-=======
-  <link rel="stylesheet" href="{% static 'dashboard/dashboard.css' %}?v=4">
->>>>>>> 2c55045 (commited)
+  <link rel="stylesheet" href="{% static 'dashboard/dashboard.css' %}?v=7">
 </head>
 <body class="{% block body_class %}{% endblock %}">
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="shell">
   <aside class="sidebar" id="sidebar" aria-label="Main navigation">
     <a class="brand" href="{% url 'dashboard:overview' %}" aria-label="Chicano Cruise · Overview">
-      <svg class="brand-mark" width="34" height="34" viewBox="0 0 48 48" aria-hidden="true"><path d="M40 12A20 20 0 1 0 40 36" fill="none" stroke="#E7770B" stroke-width="7" stroke-linecap="round"/><path d="M20 16 L38 13 L38 35 L20 32 Z" fill="#FFFFFF"/><path d="M24 24 H36" stroke="#100E0B" stroke-width="2" stroke-dasharray="3 2.5"/></svg>
-      <span class="brand-text"><span class="brand-name">CHIC<span>A</span>NO</span><span class="brand-sub">CRUISE</span></span>
+      <img class="brand-logo" src="{% static 'dashboard/logo-on-dark.svg' %}" height="36" alt="Chicano Cruise">
+      <img class="brand-mark" src="{% static 'dashboard/logo-mark.svg' %}" height="36" alt="">
     </a>
-    <div class="role-pill">{% icon "shield" 18 %}<span class="role-name">Super Admin</span><span class="role-scope">{% if service == "all" %}Cars +<br>Bikes{% else %}{{ service_scope }}{% endif %}</span></div>
+    <div class="role-pill">{% icon "shield" 18 %}<span class="role-name">Super Admin</span><span class="role-scope">{% if service == "all" %}All<br>services{% else %}{{ service_scope }}{% endif %}</span></div>
     <nav>
       {% for group in nav_groups %}
         <div class="nav-section">{{ group.title }}</div>
@@ -83,7 +65,7 @@
   <div class="main">
     {# phone header (A10) #}
     <div class="mobile-head">
-      <svg width="30" height="30" viewBox="0 0 48 48" aria-hidden="true"><path d="M40 12A20 20 0 1 0 40 36" fill="none" stroke="#E7770B" stroke-width="7" stroke-linecap="round"/><path d="M20 16 L38 13 L38 35 L20 32 Z" fill="#FFFFFF"/><path d="M24 24 H36" stroke="#100E0B" stroke-width="2" stroke-dasharray="3 2.5"/></svg>
+      <img class="mobile-mark" src="{% static 'dashboard/logo-mark.svg' %}" height="30" alt="Chicano Cruise">
       <div class="grow"><div class="t">Super Admin</div><div class="s"><span class="live-dot"></span>Live · {{ cities.0 }}</div></div>
       <button class="icon-btn" type="button" aria-label="Search" aria-controls="mobile-search" aria-expanded="false" data-mobile-search>{% icon "search" 20 %}</button>
       <a class="icon-btn" href="{% url 'dashboard:overview' %}#attention" aria-label="Notifications{% if alerts_total %}, {{ alerts_total }} waiting{% endif %}">{% icon "bell" 20 %}{% if alerts_total %}<span class="badge-count">{{ alerts_total }}</span>{% endif %}</a>
@@ -92,10 +74,6 @@
       <label class="sr-only" for="m-search">Search users, riders, drivers, trips, plates</label>
       <input id="m-search" type="search" name="q" autocomplete="off" placeholder="Search users, riders, drivers, trips">
     </form>
-<<<<<<< HEAD
-    <div class="mobile-svc">{% include "dashboard/partials/service_switch.html" %}</div>
-=======
->>>>>>> 2c55045 (commited)
 
     <header class="topbar">
       <form class="topbar-search" role="search" method="get" action="{% url 'dashboard:search' %}">
@@ -106,15 +84,12 @@
         <span class="kbd" aria-hidden="true">Ctrl K</span>
       </form>
       <div class="topbar-spacer"></div>
-<<<<<<< HEAD
-      {% include "dashboard/partials/service_switch.html" %}
-=======
       <div class="svc-switch" role="group" aria-label="Service">
         <a href="{% query service='all' page='' %}" aria-pressed="{% if service == 'all' %}true{% else %}false{% endif %}">All</a>
         <a href="{% query service='car' page='' %}" aria-pressed="{% if service == 'car' %}true{% else %}false{% endif %}">{% icon "car" 15 %}Cars</a>
         <a href="{% query service='bike' page='' %}" aria-pressed="{% if service == 'bike' %}true{% else %}false{% endif %}">{% icon "bike" 15 %}Bikes</a>
+        <a href="{% query service='haul' page='' %}" aria-pressed="{% if service == 'haul' %}true{% else %}false{% endif %}">{% icon "truck" 15 %}Haulage</a>
       </div>
->>>>>>> 2c55045 (commited)
       <details class="menu city-btn" data-align="end">
         <summary>{% icon "globe" 16 %}{{ cities.0 }}<span class="chev">{% icon "chev" 16 %}</span></summary>
         <div class="menu-panel narrow" role="menu" aria-label="Service cities">
@@ -164,11 +139,7 @@
       <span>{{ message }}</span><button class="toast-close" type="button" aria-label="Dismiss">{% icon "x" 14 %}</button></div>
   {% endfor %}
 </div>
-<<<<<<< HEAD
-<script src="{% static 'dashboard/dashboard.js' %}?v=9"></script>
-=======
 <script src="{% static 'dashboard/dashboard.js' %}?v=4"></script>
->>>>>>> 2c55045 (commited)
 {% block scripts %}{% endblock %}
 </body>
 </html>

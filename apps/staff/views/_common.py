@@ -47,16 +47,16 @@ class ReadVsWritePermissionMixin:
 
 # --- the ?service= filter used across the dashboard ---------------------------------------
 SERVICE_PARAM = OpenApiParameter(
-    "service", str, enum=["all", "car", "bike"], default="all",
-    description="Filter by business line: car (drivers / User app · Cars) or bike (riders / User app · Bikes).",
+    "service", str, enum=["all", "car", "bike", "haul"], default="all",
+    description="Filter by business line: car (drivers / User app · Cars), bike (riders / User app · Bikes) or haul (Chicano Haulage).",
 )
 
 
 def service_filter(request) -> str | None:
-    """Read ?service=all|car|bike. Returns None for 'all'. Raises a 400 for anything else."""
+    """Read ?service=all|car|bike|haul. Returns None for 'all'. Raises a 400 for anything else."""
     value = (request.query_params.get("service") or "all").lower()
     if value == "all":
         return None
-    if value not in ("car", "bike"):
-        raise ApiError("validation_error", "service must be all, car or bike.", details={"service": ["Invalid value."]})
+    if value not in ("car", "bike", "haul"):
+        raise ApiError("validation_error", "service must be all, car, bike or haul.", details={"service": ["Invalid value."]})
     return value

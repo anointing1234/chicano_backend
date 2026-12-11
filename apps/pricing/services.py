@@ -33,6 +33,7 @@ def check_service_zone(service: str, points: list[tuple]) -> None:
         if not any(z.contains(Decimal(str(lat)), Decimal(str(lng))) for z in zones):
             raise ApiError("outside_service_zone",
                            "Bikes don't serve this area. Choose a point inside the zone or book a car." if service == "bike"
+                           else "Chicano Haulage doesn't serve this area yet." if service == "haul"
                            else "We don't operate in this area yet.",
                            status_code=400, details={"lat": lat, "lng": lng})
 
@@ -50,7 +51,8 @@ def compute_fare(rule: FareRule, distance_m: int, duration_s: int) -> dict:
             "booking_fee": rule.booking_fee_amount, "minimum_applied": subtotal < rule.minimum_amount, "gross": fare}
 
 
-def create_quotes(customer, service: str, pickup: tuple, dropoff: tuple, stops: list[dict], promo_code: str | None) -> list[FareQuote]:
+def create_quotes(customer, service: str, pickup: tuple, dropoff: tuple, stops: list[dict], promo_code: str | None,
+                  helpers: int = 0) -> list[FareQuote]:
     """One quote per active ride type of the service (e.g. Standard, XL, Premium for cars)."""
     points = [pickup, *[(s["lat"], s["lng"]) for s in stops], dropoff]
     check_service_zone(service, points)
@@ -69,6 +71,13 @@ def create_quotes(customer, service: str, pickup: tuple, dropoff: tuple, stops: 
         except ApiError:
             continue   # ride type not priced in this city: just don't offer it
         br = compute_fare(rule, distance_m, duration_s)
+        helpers_count = 0
+        if service == "haul":
+            # Loaders are priced into the locked quote (goods trucks only), so the total can't change after booking.
+            from apps.rides.haulage import MAX_HELPERS, helpers_amount
+            extra = helpers_amount(ride_type, helpers)
+            helpers_count = min(int(helpers or 0), MAX_HELPERS) if extra else 0
+            br = {**br, "helpers": extra, "helpers_count": helpers_count, "gross": br["gross"] + extra}
         discount = 0
         if promo:
             from apps.payments.services import promo_discount
@@ -78,7 +87,7 @@ def create_quotes(customer, service: str, pickup: tuple, dropoff: tuple, stops: 
             pickup_lat=pickup[0], pickup_lng=pickup[1], dropoff_lat=dropoff[0], dropoff_lng=dropoff[1],
             stops=stops, distance_m=distance_m, duration_s=duration_s,
             gross_amount=br["gross"], discount_amount=discount, total_amount=br["gross"] - discount,
-            breakdown=br, promo=promo, expires_at=expires,
+            breakdown=br, promo=promo, expires_at=expires, helpers_count=helpers_count,
         ))
     if not quotes:
         raise ApiError("pricing_unavailable", "No ride types are available here right now.", status_code=409)

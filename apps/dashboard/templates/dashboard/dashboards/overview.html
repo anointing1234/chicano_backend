@@ -48,11 +48,11 @@
 <div class="phone-hide grid grid-main attn-first">
   <section class="card" aria-labelledby="chart-h">
     <div class="card-head">
-      <div><h2 id="chart-h">Completed trips by hour</h2><p>{% if chart_yesterday %}Yesterday · {% endif %}Cars vs bikes, {{ cities.0 }}</p></div>
+      <div><h2 id="chart-h">Completed trips by hour</h2><p>{% if chart_yesterday %}Yesterday · {% endif %}Cars vs bikes{% if chart_has_haul %} vs haulage{% endif %}, {{ cities.0 }}</p></div>
       {% if chart_yesterday %}<a class="btn btn-ghost" href="{% query chart='' %}">Back to {{ period.label|lower }}</a>
       {% else %}<a class="btn btn-ghost" href="{% query chart='yesterday' %}">Compare: yesterday</a>{% endif %}
     </div>
-    <div class="chart-legend"><span><i class="car"></i>Cars</span><span><i class="bike"></i>Bikes</span></div>
+    <div class="chart-legend"><span><i class="car"></i>Cars</span><span><i class="bike"></i>Bikes</span>{% if chart_has_haul %}<span><i class="haul"></i>Haulage</span>{% endif %}</div>
     {% if chart_total %}{% hour_chart chart %}
     {% else %}{% include "dashboard/partials/empty.html" with title="No completed trips yet" text="Trips appear here by the hour as they finish." icon="chart" %}{% endif %}
   </section>
@@ -86,7 +86,7 @@
         <select id="live-status" name="live_status">{% for k, t in live_statuses %}<option value="{{ k }}"{% if k == live_status %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
       <div class="f"><label for="live-service">Service</label>
         <select id="live-service" name="live_service"><option value="">All</option>
-          <option value="car"{% if live_service == "car" %} selected{% endif %}>Cars</option><option value="bike"{% if live_service == "bike" %} selected{% endif %}>Bikes</option></select></div>
+          <option value="car"{% if live_service == "car" %} selected{% endif %}>Cars</option><option value="bike"{% if live_service == "bike" %} selected{% endif %}>Bikes</option><option value="haul"{% if live_service == "haul" %} selected{% endif %}>Haulage</option></select></div>
       <noscript><button class="btn btn-secondary btn-sm" type="submit">Apply</button></noscript>
     </form>
   </div>

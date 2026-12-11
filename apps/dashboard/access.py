@@ -49,11 +49,11 @@ def staff_area(area: str):
 
 def current_service(request) -> str | None:
     """
-    ?service=all|car|bike on any dashboard URL switches the business line and is remembered.
-    Returns None (all), "car" (drivers / User app · Cars) or "bike" (riders / User app · Bikes).
+    ?service=all|car|bike|haul on any dashboard URL switches the business line and is remembered.
+    Returns None (all), "car" (drivers / User app · Cars), "bike" (riders / User app · Bikes) or "haul" (Chicano Haulage).
     """
     value = request.GET.get("service")
-    if value in ("all", "car", "bike"):
+    if value in ("all", "car", "bike", "haul"):
         request.session[SESSION_SERVICE_KEY] = value
     value = request.session.get(SESSION_SERVICE_KEY, "all")
     return None if value == "all" else value

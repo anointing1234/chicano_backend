@@ -11,14 +11,14 @@
     <div class="qh"><h1 id="q-h">Review queue</h1><span class="badge badge-dark nodot">{{ queue_total }}</span></div>
     <form class="filters" method="get" data-autosubmit aria-label="Filter the queue">
       <div class="f"><label for="svc">Service</label><select id="svc" name="svc"><option value="">All</option>
-        <option value="car"{% if svc == "car" %} selected{% endif %}>Cars</option><option value="bike"{% if svc == "bike" %} selected{% endif %}>Bikes</option></select></div>
+        <option value="car"{% if svc == "car" %} selected{% endif %}>Cars</option><option value="bike"{% if svc == "bike" %} selected{% endif %}>Bikes</option><option value="haul"{% if svc == "haul" %} selected{% endif %}>Haulage</option></select></div>
       <div class="f"><label for="type">Type</label><select id="type" name="type"><option value="">All</option>
-        {% for k, t in doc_types %}<option value="{{ k }}"{% if type == k %} selected{% endif %}>{{ t|cut:" (cars)"|cut:" (bikes)"|cut:", class A" }}</option>{% endfor %}</select></div>
+        {% for k, t in doc_types %}<option value="{{ k }}"{% if type == k %} selected{% endif %}>{{ t|cut:" (cars)"|cut:" (bikes)"|cut:", class A"|cut:" (trucks and buses)" }}</option>{% endfor %}</select></div>
     </form>
     {% for q in queue %}
       <a class="qcard{% if doc and q.pk == doc.pk %} selected{% endif %}" href="{% url 'dashboard:document_review' q.pk %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}"{% if doc and q.pk == doc.pk %} aria-current="true"{% endif %}>
         <span class="avatar md">{{ q.provider.user.full_name|initials }}</span>
-        <div class="grow"><div class="t">{{ q.provider.user.full_name }} · {% if q.provider.service == "bike" %}bike{% else %}car{% endif %}</div><div class="s">{{ q.get_doc_type_display|cut:" (cars)"|cut:" (bikes)"|cut:", class A" }}</div></div>
+        <div class="grow"><div class="t">{{ q.provider.user.full_name }} · {% if q.provider.service == "bike" %}bike{% elif q.provider.service == "haul" %}haulage{% else %}car{% endif %}</div><div class="s">{{ q.get_doc_type_display|cut:" (cars)"|cut:" (bikes)"|cut:", class A"|cut:" (trucks and buses)" }}</div></div>
         <span class="badge badge-amber nodot sm">{{ q.age }}</span>
       </a>
     {% empty %}
@@ -32,8 +32,8 @@
   <section class="doc-main" aria-labelledby="doc-h">
     <div class="doc-title">
       <span class="avatar lg">{{ p.user.full_name|initials }}</span>
-      <div class="grow"><h1 id="doc-h">{{ p.user.full_name }} · {{ doc.get_doc_type_display|cut:" (cars)"|cut:" (bikes)"|cut:", class A" }}</h1>
-        <p><span class="mono">{% if p.service == "bike" %}RDR{% else %}DRV{% endif %}-{{ p.pk|stringformat:"s"|slice:":5"|upper }}</span>{% if vehicle %} · {{ vehicle.make }} {{ vehicle.model }} · {{ vehicle.plate_number }}{% endif %}{% if reupload %} · re-upload after {{ reupload.get_status_display|lower }}{% endif %}{% if doc.status != "pending" %} · {{ doc.get_status_display|lower }}{% endif %}</p></div>
+      <div class="grow"><h1 id="doc-h">{{ p.user.full_name }} · {{ doc.get_doc_type_display|cut:" (cars)"|cut:" (bikes)"|cut:", class A"|cut:" (trucks and buses)" }}</h1>
+        <p><span class="mono">{% if p.service == "bike" %}RDR{% elif p.service == "haul" %}HLG{% else %}DRV{% endif %}-{{ p.pk|stringformat:"s"|slice:":5"|upper }}</span>{% if vehicle %} · {{ vehicle.make }} {{ vehicle.model }} · {{ vehicle.plate_number }}{% endif %}{% if reupload %} · re-upload after {{ reupload.get_status_display|lower }}{% endif %}{% if doc.status != "pending" %} · {{ doc.get_status_display|lower }}{% endif %}</p></div>
       <a class="btn btn-secondary" href="{% url 'dashboard:provider_detail' p.pk %}">{% icon "id" 17 %}Open {% if p.service == "bike" %}rider{% else %}driver{% endif %}</a>
     </div>
     <div class="doc-preview" data-viewer>

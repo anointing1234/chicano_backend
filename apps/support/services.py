@@ -40,8 +40,11 @@ def _send_expo_push(tokens: list[str], title: str, body: str, data: dict) -> Non
     """
     import requests
     from apps.accounts.models import Device
+    # Calls ring on Android's high-importance "calls" channel and expire with the ring (no stale "calling" alerts).
+    is_call = data.get("type") in ("incoming_call", "missed_call")
+    extra = {"ttl": 45} if data.get("type") == "incoming_call" else {}
     messages = [{"to": t, "title": title, "body": body, "data": data, "sound": "default",
-                 "priority": "high", "channelId": "default"} for t in tokens]
+                 "priority": "high", "channelId": "calls" if is_call else "default", **extra} for t in tokens]
     resp = requests.post(EXPO_PUSH_URL, json=messages, timeout=5,
                          headers={"Accept": "application/json", "Content-Type": "application/json"})
     resp.raise_for_status()

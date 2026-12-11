@@ -522,3 +522,11 @@ def test_wrong_otp_attempts_are_counted(demo, client_for, user_by_phone, monkeyp
     for _ in range(2):
         driver.post("/api/v1/provider/bank-account/confirm/", {"challenge_id": r.json()["challenge_id"], "otp": "000001"}, format="json")
     assert _latest_otp(emeka_user.phone).attempts == 2
+
+
+def test_cors_allows_idempotency_key(client, settings):
+    """Expo Web (a browser) must be allowed to send Idempotency-Key, or bookings fail with a CORS error."""
+    origin = settings.CORS_ALLOWED_ORIGINS[0]
+    r = client.options("/api/v1/rides/", HTTP_ORIGIN=origin, HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+                       HTTP_ACCESS_CONTROL_REQUEST_HEADERS="authorization,content-type,idempotency-key")
+    assert "idempotency-key" in r.headers.get("Access-Control-Allow-Headers", "").lower()

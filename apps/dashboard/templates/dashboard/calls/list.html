@@ -1,0 +1,67 @@
+{% extends "dashboard/base.html" %}
+{# Calls: every in-app call (customer <-> driver/rider) with its recording, for quality control and safety. #}
+{% load dashboard_tags %}
+{% block title %}Calls{% endblock %}
+{% block panel %}customer{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><h1>Calls</h1><p>In-app calls between customers and drivers, riders and haulage drivers. Answered calls are recorded for quality and safety; every play is logged.</p></div>
+  <div class="page-actions">{% include "dashboard/partials/service_switch.html" %}</div>
+</div>
+
+{% if not calling_on %}
+<div class="alert alert-warning calls-alert" role="status">{% icon "alert" 18 %}<div class="alert-body">Calling is switched off<span class="alert-sub">Add <code>LIVEKIT_URL</code>, <code>LIVEKIT_API_KEY</code> and <code>LIVEKIT_API_SECRET</code> on the server to turn on the Call buttons in the apps.</span></div></div>
+{% elif not recording_on %}
+<div class="alert alert-warning calls-alert" role="status">{% icon "alert" 18 %}<div class="alert-body">Calls work but aren't being recorded<span class="alert-sub">Add the recordings bucket settings (<code>RECORDING_S3_…</code>) on the server.</span></div></div>
+{% endif %}
+
+<div class="stats">
+  {% include "dashboard/partials/stat.html" with title="Calls · last 7 days" icon="phone" value=stats.total|num desc="customer ↔ driver/rider" %}
+  {% include "dashboard/partials/stat.html" with title="Answered" icon="check" value=stats.rate_txt desc=stats.answered_desc %}
+  {% include "dashboard/partials/stat.html" with title="Talk time" icon="clock" value=stats.talk_txt desc="answered calls, last 7 days" %}
+  {% include "dashboard/partials/stat.html" with title="Recorded" icon="shield" value=stats.recorded|num desc=stats.failed_desc alert=stats.failed %}
+</div>
+
+<section class="card">
+  <form class="filters" method="get" data-autosubmit role="search">
+    <div class="f grow"><label for="q">Search</label><div class="search-field">{% icon "search" 16 %}<input id="q" type="search" name="q" value="{{ f.q|default:'' }}" placeholder="Name, phone or trip ID"></div></div>
+    <div class="f"><label for="status">Outcome</label><select id="status" name="status"><option value="">Any</option>
+      {% for v, l in statuses %}<option value="{{ v }}"{% if f.status == v %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="f"><label for="recorded">Recording</label><select id="recorded" name="recorded"><option value="">Any</option>
+      <option value="yes"{% if f.recorded == "yes" %} selected{% endif %}>Recorded</option><option value="no"{% if f.recorded == "no" %} selected{% endif %}>Not recorded</option></select></div>
+    <div class="filters-actions"><button class="btn btn-secondary" type="submit">{% icon "search" 16 %} Apply</button>
+      {% filters_active "q" "status" "recorded" as filtered %}{% if filtered %}<a class="btn btn-ghost" href="?">Clear</a>{% endif %}</div>
+  </form>
+  {% if page.object_list %}
+  <div class="table-wrap"><table class="table responsive calls-table">
+    <thead><tr><th>When</th><th>Trip</th><th>Who called</th><th>Outcome</th><th class="right">Talk time</th><th>Recording</th></tr></thead>
+    <tbody>
+    {% for c in page %}
+      <tr id="call-{{ c.pk }}">
+        <td class="primary">{{ c.created_at|date:"j M, H:i" }}<div class="cell-sub">{{ c.created_at|ago }}</div></td>
+        <td>{% service_tag c.ride.service %} <a href="{% url 'dashboard:trip_detail' c.ride_id %}">{{ c.ride|trip_ref }}</a></td>
+        <td><strong>{{ c.caller.full_name }}</strong> <span class="muted">({% if c.caller_role == "customer" %}customer{% elif c.ride.service == "bike" %}rider{% else %}driver{% endif %})</span>
+          <div class="cell-sub">→ {{ c.callee.full_name }} · {{ c.callee.phone }}</div></td>
+        <td>{% badge c.status c.get_status_display %}{% if c.end_reason and c.status == "ended" %}<div class="cell-sub">{{ c.end_reason|label }}</div>{% endif %}</td>
+        <td class="right mono">{% if c.duration_s %}{{ c.duration_s|mmss }}{% else %}—{% endif %}</td>
+        <td class="rec-cell">
+          {% if c.recording_status == "ready" %}
+            <audio class="rec" controls preload="none" src="{% url 'dashboard:call_recording' c.pk %}" aria-label="Recording of the call on {{ c.created_at|date:'j M H:i' }}"></audio>
+            <div class="cell-sub">{{ c.recording_duration_s|mmss }} · {{ c.recording_bytes|filesizeformat }}</div>
+          {% elif c.recording_status == "recording" %}<span class="chip warn">Recording…</span>
+          {% elif c.recording_status == "failed" %}<span class="chip bad" data-tip="{{ c.recording_error }}">Not recorded</span>
+          {% elif c.recording_status == "deleted" %}<span class="chip">Deleted after retention</span>
+          {% else %}<span class="muted small">{% if c.answered_at %}Not recorded{% else %}Not answered{% endif %}</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% include "dashboard/partials/pager.html" %}
+  {% else %}
+    {% filters_active "q" "status" "recorded" as filtered %}
+    {% if filtered %}{% include "dashboard/partials/empty.html" with title="No calls match these filters" text="Clear the filters to see every call." clear_url="?" icon="phone" %}
+    {% else %}{% include "dashboard/partials/empty.html" with title="No calls yet" text="Calls made from the apps during trips appear here, with their recordings." icon="phone" %}{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

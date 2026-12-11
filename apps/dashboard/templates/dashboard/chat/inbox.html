@@ -1,0 +1,97 @@
+{% extends "dashboard/base.html" %}
+{# Live chat: chats from the website's chat button. Inbox (live) on the left, the conversation on the right. #}
+{% load static dashboard_tags %}
+{% block title %}{% if chat %}{{ chat.visitor_name }} · {% endif %}Live chat{% endblock %}
+{% block panel %}customer{% endblock %}
+{% block body_class %}chat-page{% endblock %}
+{% block crumbs %}<li>{% if chat %}<a href="{% url 'dashboard:chat' %}">Live chat</a></li><li aria-current="page">{{ chat.visitor_name }}{% else %}Live chat{% endif %}</li>{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><h1>Live chat</h1>
+    <p>Messages from the chat button on the website. Your replies reach the visitor within seconds; they see “typing…” while you write.</p></div>
+  <div class="chips"><span class="chip{% if counts.waiting %} warn{% endif %}">{{ counts.waiting }} waiting for a reply</span><span class="chip">{{ counts.open }} open</span></div>
+</div>
+
+<div class="wc{% if chat %} has-chat{% endif %}">
+  <aside class="card wc-inbox" aria-label="Chats">
+    <form class="wc-filters" method="get" action="{% url 'dashboard:chat' %}">
+      <nav class="tabs" aria-label="Show">
+        <a class="tab{% if show == 'open' %} active{% endif %}" href="{% url 'dashboard:chat' %}"{% if show == 'open' %} aria-current="page"{% endif %}>Open{% if counts.waiting %} <span class="nav-count">{{ counts.waiting }}</span>{% endif %}</a>
+        <a class="tab{% if show == 'mine' %} active{% endif %}" href="{% url 'dashboard:chat' %}?show=mine"{% if show == 'mine' %} aria-current="page"{% endif %}>Mine</a>
+        <a class="tab{% if show == 'closed' %} active{% endif %}" href="{% url 'dashboard:chat' %}?show=closed"{% if show == 'closed' %} aria-current="page"{% endif %}>Ended</a>
+        <a class="tab{% if show == 'all' %} active{% endif %}" href="{% url 'dashboard:chat' %}?show=all"{% if show == 'all' %} aria-current="page"{% endif %}>All</a>
+      </nav>
+      <input type="hidden" name="show" value="{{ show }}">
+      <label class="wc-search">{% icon "search" 16 %}<input type="search" name="q" value="{{ f.q|default:'' }}" placeholder="Name, phone, email or words" aria-label="Search chats"></label>
+    </form>
+    <div class="wc-list" id="wc-list" data-poll="{% url 'dashboard:chat' %}?show={{ show }}&c={{ current }}{% if f.q %}&q={{ f.q|urlencode }}{% endif %}" data-every="4000">
+      {% include "dashboard/chat/list.html" %}
+    </div>
+  </aside>
+
+  {% if chat %}
+  <section class="card wc-conv" id="wc-conv" data-messages="{% url 'dashboard:chat_messages' chat.pk %}" data-reply="{% url 'dashboard:chat_reply' chat.pk %}"
+           data-typing="{% url 'dashboard:chat_typing' chat.pk %}" data-last="{{ last_id }}" data-status="{{ chat.status }}">
+    <header class="wc-head">
+      <a class="btn btn-ghost btn-sm wc-back" href="{% url 'dashboard:chat' %}" aria-label="Back to chats">{% icon "arrow" 16 %}</a>
+      <span class="avatar lg">{{ chat.visitor_name|initials }}<i class="wc-dot{% if online and chat.status == 'open' %} on{% endif %}" id="wc-dot" title="{% if online %}On the website now{% else %}Not on the website right now{% endif %}"></i></span>
+      <div class="wc-who">
+        <h2>{{ chat.visitor_name }}</h2>
+        <p>
+          {% if chat.contact_type == "email" %}<a href="mailto:{{ chat.contact }}">{{ chat.contact }}</a>
+          {% elif chat.contact_type == "phone" %}<a href="tel:{{ chat.contact }}">{{ chat.contact|spaced_phone }}</a>
+          {% else %}{{ chat.contact }}{% endif %}
+          · <span id="wc-presence">{% if chat.status == "closed" %}Chat ended{% elif online %}On the website now{% else %}Away from the page{% endif %}</span>
+        </p>
+      </div>
+      <div class="wc-actions">
+        {% if chat.contact_type == "phone" %}<a class="btn btn-secondary btn-sm" href="tel:{{ chat.contact }}" data-tip="Call {{ chat.visitor_name }}">{% icon "phone" 16 %}<span class="hide-sm">Call</span></a>{% endif %}
+        {% if chat.status == "open" %}
+          {% if chat.assigned_to_id != request.user.pk %}
+          <form method="post" action="{% url 'dashboard:chat_action' chat.pk 'assign_me' %}" data-take>{% csrf_token %}<button class="btn btn-secondary btn-sm" type="submit">{% icon "user" 16 %}<span class="hide-sm">Take it</span></button></form>
+          {% endif %}
+          <form method="post" action="{% url 'dashboard:chat_action' chat.pk 'close' %}" data-confirm="End this chat? {{ chat.visitor_name }} will see that it has ended and can start a new one." data-confirm-ok="End chat">{% csrf_token %}
+            <button class="btn btn-navy btn-sm" type="submit">{% icon "check" 16 %}End chat</button></form>
+        {% else %}
+          <form method="post" action="{% url 'dashboard:chat_action' chat.pk 'reopen' %}">{% csrf_token %}<button class="btn btn-secondary btn-sm" type="submit">{% icon "refresh" 16 %}Reopen</button></form>
+        {% endif %}
+      </div>
+    </header>
+    <div class="wc-facts">
+      <span>{% icon "clock" 14 %}Started {{ chat.created_at|date:"j M, H:i" }}</span>
+      {% if chat.page %}<span>{% icon "globe" 14 %}<a href="{{ chat.page }}" target="_blank" rel="noopener noreferrer">{{ chat.page|cut:"https://"|cut:"http://"|truncatechars:48 }}</a></span>{% endif %}
+      <span id="wc-owner">{% icon "user" 14 %}{% if chat.assigned_to %}Handled by {{ chat.assigned_to.full_name }}{% else %}Not taken yet: your first reply takes it{% endif %}</span>
+      {% if other_chats %}<span>{% icon "message" 14 %}{{ other_chats|length }} earlier chat{{ other_chats|length|pluralize }}: {% for o in other_chats %}<a href="{% url 'dashboard:chat_thread' o.pk %}?show=all">{{ o.created_at|date:"j M" }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+    </div>
+    <div class="wc-thread" id="wc-thread" aria-live="polite">
+      {% include "dashboard/chat/messages.html" %}
+    </div>
+    {% if chat.status == "open" %}
+    <form class="wc-composer" id="wc-composer" method="post" action="{% url 'dashboard:chat_reply' chat.pk %}">{% csrf_token %}
+      <div class="wc-quick" aria-label="Quick replies">
+        <button type="button" data-quick="Hi {{ chat.visitor_name|cut:' '|truncatechars:20 }}, thanks for reaching out. Give me a moment to check that for you.">Checking</button>
+        <button type="button" data-quick="You can book in the Chicano Cruise app: cars and bikes in Chicano Cruise, trucks and buses in Chicano Haulage. The price shows before you book.">How to book</button>
+        <button type="button" data-quick="For haulage, open Chicano Haulage, enter the pickup and drop-off, say what you're moving and roughly how heavy it is, add loaders if you need them, and you'll see the price for each truck before you book.">Haulage</button>
+        <button type="button" data-quick="Could you share your trip reference or the phone number on your account, so I can look into it?">Ask for details</button>
+        <button type="button" data-quick="Is there anything else I can help you with?">Anything else?</button>
+      </div>
+      <div class="wc-input">
+        <textarea name="text" id="wc-text" rows="1" maxlength="1000" placeholder="Reply to {{ chat.visitor_name }}…" aria-label="Reply" required></textarea>
+        <button class="btn btn-primary wc-send" type="submit" aria-label="Send">{% icon "arrow" 18 %}</button>
+      </div>
+      <p class="wc-hint"><kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line <span class="wc-err" id="wc-err" role="alert"></span></p>
+    </form>
+    {% else %}
+    <div class="wc-ended-bar">{% icon "check" 16 %}This chat ended {{ chat.closed_at|date:"j M, H:i" }}{% if chat.closed_by %} ({{ chat.closed_by.full_name }}){% endif %}. Reopen it to reply.</div>
+    {% endif %}
+  </section>
+  {% else %}
+  <section class="card wc-conv wc-none">
+    <div class="wc-none-art">{% icon "message" 34 %}</div>
+    <h2>Pick a chat</h2>
+    <p>{% if counts.waiting %}{{ counts.waiting }} visitor{{ counts.waiting|pluralize }} waiting for a reply. Unanswered chats are at the top.{% else %}All caught up. New chats from the website land in the list straight away, with a sound.{% endif %}</p>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'dashboard/chat.js' %}?v=2" defer></script>{% endblock %}

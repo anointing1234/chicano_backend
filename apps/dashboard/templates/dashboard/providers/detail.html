@@ -87,11 +87,11 @@
 {% else %}
 <div class="grid grid-2">
   <section class="card">
-    <div class="card-head"><div><h2>Documents</h2><p>Required: licence, insurance, registration</p></div></div>
+    <div class="card-head"><div><h2>Documents</h2><p>Required: licence, insurance, registration{% if p.service == "haul" %}, roadworthiness{% endif %}</p></div></div>
     {% for d in documents %}
       <div class="list-row">
         <div>
-          <div class="cell-main">{{ d.get_doc_type_display }}</div>
+          <div class="cell-main">{% if p.service == "haul" %}{{ d.get_doc_type_display|cut:" (cars)"|cut:" (trucks and buses)"|cut:"/ bike " }}{% else %}{{ d.get_doc_type_display }}{% endif %}</div>
           <div class="cell-sub">{{ d.number|default:"No number" }} · {% if d.is_expired %}<span class="neg">expired {{ d.expires_at|date:"j M Y" }}</span>{% elif d.expiring %}<span class="neg">expires {{ d.expires_at|date:"j M Y" }}</span>{% else %}expires {{ d.expires_at|date:"j M Y"|default:"—" }}{% endif %}</div>
           {% if d.rejection_reason %}<div class="cell-sub">“{{ d.rejection_reason }}”</div>{% endif %}
           <div class="chips" style="margin-top:6px">{% badge d.status %}<a class="chip" href="{% url 'dashboard:document_file' d.pk %}" target="_blank" rel="noopener">View file</a></div>
@@ -101,13 +101,14 @@
     {% empty %}{% include "dashboard/partials/empty.html" with title="Nothing uploaded yet" text="They upload documents from the app during onboarding." icon="doc" %}{% endfor %}
   </section>
   <section class="card">
-    <div class="card-head"><h2>{% if p.service == "car" %}Car{% else %}Bike{% endif %}</h2></div>
+    <div class="card-head"><h2>{% if p.service == "car" %}Car{% elif p.service == "haul" %}Truck or bus{% else %}Bike{% endif %}</h2></div>
     {% for v in vehicles %}
       <div class="list-row">
         <div>
           <div class="cell-main">{{ v.color }} {{ v.make }} {{ v.model }} ({{ v.year }})</div>
           <div class="cell-sub mono">{{ v.plate_number }}</div>
-          <div class="cell-sub">{% if v.kind == "bike" %}Rider helmet {{ v.has_rider_helmet|yesno:"✓,✗" }} · delivery box {{ v.has_delivery_box|yesno:"✓,✗" }}{% else %}{{ v.seats }} seat{{ v.seats|pluralize }}{% endif %}</div>
+          {% if v.kind == "haul" %}<div class="cell-sub">Applied as <b>{{ v.requested_ride_type.name|default:"—" }}</b>{% if v.capacity_kg %} · carries up to {{ v.capacity_kg|num }} kg{% endif %}</div>{% endif %}
+          <div class="cell-sub">{{ v.seats }} seat{{ v.seats|pluralize }}{% if v.kind == "bike" %} · rider helmet {{ v.has_rider_helmet|yesno:"✓,✗" }} · passenger helmet {{ v.has_passenger_helmet|yesno:"✓,✗" }}{% endif %}</div>
           <div class="chips" style="margin-top:6px">{% badge v.status %}{% if v.is_active %}<span class="chip">In use</span>{% endif %}{% for t in v.ride_types.all %}<span class="chip">{{ t.name }}</span>{% endfor %}</div>
         </div>
         {% if can.providers_approve and v.status != "approved" %}
@@ -116,7 +117,7 @@
           <dialog id="veh-approve-{{ v.pk }}" class="modal" aria-labelledby="veh-approve-{{ v.pk }}-t">
             <form method="post" action="{% url 'dashboard:vehicle_action' v.pk 'approve' %}">{% csrf_token %}
               <div class="dialog-head"><h2 id="veh-approve-{{ v.pk }}-t">Approve {{ v.make }} {{ v.model }} ({{ v.year }})</h2><button type="button" class="dialog-close" data-close aria-label="Close">{% icon "x" 18 %}</button></div>
-              <div class="dialog-main"><p>Which ride types may this {{ v.kind }} serve? Ride types with a newer minimum year than {{ v.year }} will be refused.</p>
+              <div class="dialog-main"><p>Which {% if v.kind == "haul" %}job types{% else %}ride types{% endif %} may this {% if v.kind == "haul" %}vehicle{% else %}{{ v.kind }}{% endif %} serve? Ride types with a newer minimum year than {{ v.year }} will be refused.</p>
                 <fieldset class="checks" style="border:0;padding:0;margin:0"><legend class="sr-only">Ride types</legend>{{ v.approve_form.ride_types }}</fieldset></div>
               <div class="dialog-foot"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" type="submit">Approve vehicle</button></div>
             </form>

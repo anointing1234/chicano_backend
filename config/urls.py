@@ -7,11 +7,13 @@ in users' pockets keep working.
 
     /api/v1/auth/...        login (OTP), tokens, current user, devices      -> apps.accounts
     /api/v1/customer/...    customer profile, places, emergency contacts     -> apps.customers
-    /api/v1/ride-types/     ride types per service (car | bike)              -> apps.pricing
+    /api/v1/ride-types/     ride types per service (car | bike | haul)              -> apps.pricing
     /api/v1/rides/...       estimates, booking, tracking, cancel, rate       -> apps.rides
     /api/v1/wallet/...      wallet, payment methods, promo validation        -> apps.payments
     /api/v1/provider/...    drivers (cars) + riders (bikes)                  -> providers, rides, payments
     /api/v1/support/...     tickets, lost items, SOS, notifications, share   -> apps.support
+    /api/v1/calls/...       in-app calls between customer and driver/rider -> apps.calls
+    /api/v1/chat/...        website live chat (the chat button on the site)  -> apps.support.webchat
     /api/v1/staff/...       staff JSON API (optional; same actions as the dashboard) -> apps.staff
 
 Super Admin web dashboard (HTML pages, Django templates, session login):
@@ -29,6 +31,8 @@ from django.urls import include, path
 from django.views.generic import RedirectView
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
+from apps.core.media import serve_media
+from apps.calls.views import LiveKitWebhookView
 from apps.core.views import HealthView
 from apps.payments.urls_public import payments_urlpatterns, webhook_urlpatterns
 
@@ -45,6 +49,9 @@ api_v1 = [
     path("payments/", include(payments_urlpatterns)),       # capabilities, bank list
     path("webhooks/", include(webhook_urlpatterns)),        # Paystack (signature checked, no login)
     path("support/", include("apps.support.urls")),
+    path("chat/", include("apps.support.urls_chat")),
+    path("calls/", include("apps.calls.urls")),               # in-app calls (LiveKit), recorded
+    path("webhooks/livekit/", LiveKitWebhookView.as_view(), name="livekit-webhook"),         # website live chat (public, token per conversation)
     path("staff/", include("apps.staff.urls")),
 ]
 
@@ -60,6 +67,8 @@ urlpatterns = [
     path("django-admin/", admin.site.urls),
 ]
 
-if settings.DEBUG:
-    # Serve uploaded documents locally. In production, serve MEDIA from object storage/CDN.
+if settings.MEDIA_STORAGE == "database":
+    # Profile photos and documents live in the database; this view serves them (with access checks).
+    urlpatterns += [path(f"{settings.MEDIA_URL.strip('/')}/<path:name>", serve_media, name="media")]
+elif settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

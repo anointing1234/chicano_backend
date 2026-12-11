@@ -71,6 +71,8 @@ def capabilities() -> dict:
         "debt_repayment_transfer": on,
         "debt_repayment_data": False,              # paying commission with mobile data: later phase, needs a telecom partner
         "debt_limit_amount": debt_limit(),
+        # Paystack test key: the apps say so, and how to pay (Paystack's Demo Bank app), so nobody sends real money.
+        "test_mode": on and (settings.PAYMENT_GATEWAY == "fake" or settings.PAYSTACK_TEST_MODE),
     }
 
 
@@ -106,11 +108,44 @@ def virtual_account_payload(va: VirtualAccount | None) -> dict:
             "account_number": va.account_number if active else None, "account_name": va.account_name if active else None}
 
 
+VA_PAYMENT_CHECK_SECONDS = 15
+
+
 def get_virtual_account(user, purpose: str) -> VirtualAccount | None:
     va = VirtualAccount.objects.filter(user=user, purpose=purpose).first()
     if va and va.status == VirtualAccountStatus.PENDING and va.updated_at < timezone.now() - timedelta(seconds=20):
         _refresh_pending_account(va)      # in case the assign webhook was missed
+    elif va and va.status == VirtualAccountStatus.ACTIVE:
+        check_virtual_account_payments(va)
     return va
+
+
+def check_virtual_account_payments(va: VirtualAccount) -> int:
+    """
+    While someone has the wallet / repay screen open, ask Paystack (at most every 15 s per account) for payments
+    into their account, so a top-up shows up even if the webhook is late or not set up yet.
+    Each payment is confirmed with GET /transaction/verify and posted once (process_charge is idempotent).
+    """
+    if not va.paystack_email or not cache.add(f"va-check:{va.pk}", 1, VA_PAYMENT_CHECK_SECONDS):
+        return 0
+    try:
+        customer = _client().fetch_customer(va.paystack_email)
+    except (PaystackError, ApiError):
+        return 0
+    posted = 0
+    for tx in customer.get("transactions") or []:
+        reference = str(tx.get("reference") or "")
+        if tx.get("status") != "success" or not reference or InboundPayment.objects.filter(reference=reference).exists():
+            continue
+        try:
+            verified = _client().verify_transaction(reference)
+            if verified.get("status") == "success":
+                with transaction.atomic():
+                    process_charge(verified)
+                posted += 1
+        except Exception:
+            log.exception("virtual account check: %s failed", reference)
+    return posted
 
 
 def _refresh_pending_account(va: VirtualAccount) -> None:
@@ -191,6 +226,32 @@ def create_escrow(ride) -> Escrow:
 
 def current_escrow(ride) -> Escrow | None:
     return ride.escrows.order_by("-created_at").first()
+
+
+ESCROW_CHECK_SECONDS = 8
+
+
+def check_escrow_now(escrow: Escrow) -> Escrow:
+    """
+    While the customer's app waits on the 'Pay by transfer' screen, ask Paystack directly (at most every
+    8 seconds per trip) whether the money has arrived. The trip then starts within seconds of paying even if
+    the webhook is late or not set up yet. The webhook path stays the main one; both are idempotent.
+    """
+    if escrow.status != EscrowStatus.AWAITING_PAYMENT:
+        return escrow
+    if not cache.add(f"escrow-check:{escrow.pk}", 1, ESCROW_CHECK_SECONDS):
+        return escrow
+    try:
+        verified = _client().verify_transaction(escrow.reference)
+    except (PaystackError, ApiError):
+        return escrow
+    if verified.get("status") == "success":
+        try:
+            process_charge(verified)
+        except Exception:
+            log.exception("escrow check: processing %s failed", escrow.reference)
+        escrow.refresh_from_db()
+    return escrow
 
 
 def expire_escrow_if_due(escrow: Escrow, grace_seconds: int = 120) -> Escrow:
@@ -457,9 +518,13 @@ def start_bank_account(provider, bank_code: str, account_number: str) -> dict:
     ProviderBankAccount.objects.filter(provider=provider, status=BankAccountStatus.PENDING).update(status=BankAccountStatus.ABANDONED)
     account = ProviderBankAccount.objects.create(provider=provider, bank_code=bank_code, bank_name=bank_name, account_number=account_number,
                                                  account_name=resolved[:160], name_matches=names_match(provider.user.full_name, resolved))
-    otp, _ = issue_otp(provider.user.phone, OtpPurpose.BANK_ACCOUNT)
-    return {"challenge_id": str(account.id), "resolved_account_name": resolved, "otp_sent_to": _mask_phone(provider.user.phone),
-            "expires_at": otp.expires_at}
+    otp, code = issue_otp(provider.user.phone, OtpPurpose.BANK_ACCOUNT)
+    from apps.accounts.services import codes_shown_on_screen
+    result = {"challenge_id": str(account.id), "resolved_account_name": resolved, "otp_sent_to": _mask_phone(provider.user.phone),
+              "expires_at": otp.expires_at}
+    if codes_shown_on_screen():
+        result["debug_code"] = code
+    return result
 
 
 def confirm_bank_account(provider, challenge_id, otp_code: str):
@@ -518,10 +583,11 @@ def payout_blocker(provider) -> ApiError | None:
     account = active_bank_account(provider)
     if not account or not account.paystack_recipient_code:
         return Conflict("bank_details_missing", "Add your payout account before cashing out.")
-    if not account.name_matches:
+    # Test mode: Paystack's test accounts belong to made-up names, so the name check would block every test payout.
+    if not account.name_matches and not settings.PAYSTACK_TEST_MODE:
         return Conflict("bank_account_under_review", "The name on your bank account doesn't match your profile. Our team is checking it.")
     if account.cooldown_until and account.cooldown_until > timezone.now():
-        return Conflict("payout_on_hold", "Payouts are paused for 48 hours after a payout account change.",
+        return Conflict("payout_on_hold", f"Payouts are paused for {settings.PAYOUT_HOLD_HOURS} hours after a payout account change.",
                         details={"until": account.cooldown_until.isoformat()})
     return None
 
@@ -548,8 +614,22 @@ def send_payout(payout_id) -> None:
         mark_payout(Payout.objects.get(pk=payout_id), PayoutStatus.FAILED, None, f"Paystack refused the transfer: {exc.message}")
         return
     Payout.objects.filter(pk=payout_id).update(paystack_transfer_code=str(data.get("transfer_code") or "")[:40])
+    status = str(data.get("status") or "")
+    if status == "otp":
+        # "Confirm transfers with OTP" is on in the Paystack dashboard: the backend can't type that code.
+        from .services import mark_payout
+        reason = "Paystack needs a transfer OTP. Turn it off: Paystack Dashboard > Settings > Preferences > Transfers."
+        mark_payout(Payout.objects.get(pk=payout_id), PayoutStatus.FAILED, None, reason)
+        _alert_finance(f"Payout {payout_id} blocked: {reason}")
+        return
     if client.name == "fake":       # the sandbox has no webhook: settle at once
         process_transfer_result({"reference": str(payout_id), "status": "success"}, client=client)
+    elif status in ("success", "failed", "reversed"):
+        # Settled straight away (common in test mode): record it now, the webhook will be a duplicate.
+        try:
+            process_transfer_result({"reference": str(payout_id), "status": status}, client=client)
+        except PaystackError:
+            pass   # the webhook or the reconciliation job will finish it
 
 
 @transaction.atomic

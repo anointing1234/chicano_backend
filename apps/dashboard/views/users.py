@@ -41,6 +41,8 @@ def _list(request, customers_only: bool):
         qs = qs.filter(provider_profile__service="car")
     elif role == "rider":
         qs = qs.filter(provider_profile__service="bike")
+    elif role == "hauler":
+        qs = qs.filter(provider_profile__service="haul")
     elif role == "staff":
         qs = qs.filter(is_staff=True)
     if status:
@@ -53,10 +55,11 @@ def _list(request, customers_only: bool):
         qs = qs.filter(Q(phone__icontains=q.lstrip("0").replace(" ", "")) | Q(first_name__icontains=q) | Q(last_name__icontains=q)
                        | Q(email__icontains=q))
     uses, joined = request.GET.get("uses", ""), request.GET.get("joined", "")
-    if customers_only and uses in ("car", "bike", "both"):
+    if customers_only and uses in ("car", "bike", "both", "haul"):
         car_ids = Ride.objects.filter(service="car").values("customer_id")
         bike_ids = Ride.objects.filter(service="bike").values("customer_id")
-        qs = {"car": qs.filter(pk__in=car_ids), "bike": qs.filter(pk__in=bike_ids),
+        haul_ids = Ride.objects.filter(service="haul").values("customer_id")
+        qs = {"car": qs.filter(pk__in=car_ids), "bike": qs.filter(pk__in=bike_ids), "haul": qs.filter(pk__in=haul_ids),
               "both": qs.filter(pk__in=car_ids).filter(pk__in=bike_ids)}[uses]
     if joined in JOINED:
         qs = qs.filter(date_joined__gte=timezone.now() - timedelta(days=JOINED[joined][1]))
@@ -97,7 +100,7 @@ def _drawer(pk) -> dict | None:
         who = f" · {r.provider.user.first_name} {r.provider.user.last_name[:1]}." if r.provider else ""
         if r.status == "completed":
             rated = r.ratings.filter(direction="customer_to_provider").first()
-            title = f"{'Bike' if r.service == 'bike' else 'Car'} trip completed" + (f" · rated {'rider' if r.service == 'bike' else 'driver'} {rated.stars}★" if rated else "")
+            title = f"{ {'bike': 'Bike', 'haul': 'Haulage'}.get(r.service, 'Car')} {'job' if r.service == 'haul' else 'trip'} completed" + (f" · rated {'rider' if r.service == 'bike' else 'driver'} {rated.stars}★" if rated else "")
             activity.append(("c-green", title, f"{ref} · {r.pickup_address[:18]} → {r.dropoff_address[:18]} · {r.get_payment_method_display()} · ₦{r.total_amount / 100:,.0f}", r.completed_at or r.requested_at))
         elif r.status in ("cancelled", "no_provider"):
             activity.append(("c-red", f"Trip {ref} {r.get_status_display().lower()}", f"{r.pickup_address[:18]} → {r.dropoff_address[:18]}", r.cancelled_at or r.requested_at))
@@ -111,6 +114,7 @@ def _drawer(pk) -> dict | None:
     activity.sort(key=lambda a: a[3], reverse=True)
     audit = AuditLog.objects.filter(target_type="User", target_id=str(person.pk)).select_related("actor").order_by("-created_at").first()
     return {"person": person, "car_trips": by_service.get("car", 0), "bike_trips": by_service.get("bike", 0),
+            "haul_trips": by_service.get("haul", 0), "uses_haul": rides.filter(service="haul").exists(),
             "spend": (spend["s"] or 0) + (spend["t"] or 0), "methods": methods, "last": last,
             "uses_car": rides.filter(service="car").exists(), "uses_bike": rides.filter(service="bike").exists(),
             "activity": [{"cls": c, "title": t, "sub": sub, "at": at} for c, t, sub, at in activity[:5]], "audit": audit}

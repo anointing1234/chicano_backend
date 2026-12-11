@@ -107,8 +107,8 @@ def badge(value, text=None):
 def service_tag(service):
     if not service:
         return ""
-    return format_html('<span class="svc svc-{}">{}{}</span>', service, mark_safe(icon_svg("car" if service == "car" else "bike", 15)),
-                       "Car" if service == "car" else "Bike")
+    icon, label = {"car": ("car", "Car"), "bike": ("bike", "Bike"), "haul": ("truck", "Haulage")}.get(service, ("car", service))
+    return format_html('<span class="svc svc-{}">{}{}</span>', service, mark_safe(icon_svg(icon, 15)), label)
 
 
 @register.simple_tag(takes_context=True)
@@ -132,6 +132,8 @@ ICONS = {
     "people": '<circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 13.5a7 7 0 0 1 4 6.5"/>',
     "bike": '<circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9.5 10h5l4 6.5M14.5 10 13 6h3.5M9.5 10 8 7.5H5"/>',
     "car": '<path d="M5 17H4a1 1 0 0 1-1-1v-3l2-5a2 2 0 0 1 1.9-1.3h10.2A2 2 0 0 1 19 8l2 5v3a1 1 0 0 1-1 1h-1"/><path d="M3 12h18"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/><path d="M9.5 17h5"/>',
+    "truck": '<path d="M2 6h11v10H2z"/><path d="M13 9h4.5l3.5 3.5V16h-8"/><circle cx="6" cy="17.5" r="2"/><circle cx="17" cy="17.5" r="2"/>',
+    "bus": '<rect x="4" y="3" width="16" height="14" rx="2.5"/><path d="M4 10h16M8 17v3M16 17v3"/><circle cx="8" cy="13.5" r="1"/><circle cx="16" cy="13.5" r="1"/>',
     "wrench": '<path d="M14.5 6.5a4 4 0 0 0 5 5L21 13l-8 8-3-3 8-8-1.5-1.5a4 4 0 0 1-5-5L13 2z"/>',
     "doc": '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/>',
     "route": '<circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h8a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h8"/>',
@@ -254,6 +256,18 @@ def sort_th(context, key, text, align=""):
 
 
 @register.filter
+def mmss(seconds):
+    """83 -> "1:23", 3725 -> "1:02:05" (call lengths)."""
+    try:
+        s = int(seconds or 0)
+    except (TypeError, ValueError):
+        return "—"
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+
+@register.filter
 def initials(name):
     parts = [p for p in str(name or "").split() if p]
     return ("".join(p[0] for p in parts[:2]) or "?").upper()
@@ -338,7 +352,7 @@ def short_naira(kobo) -> str:
 def ride_badge(ride):
     """Ride status in the boards' words: Searching · Driver/Rider arriving · On trip · Payment failed · Completed …"""
     status = ride.status
-    who = "Rider" if ride.service == "bike" else "Driver"
+    who = "Rider" if ride.service == "bike" else "Driver"     # haulage: driver
     if getattr(ride, "payment_status", "") == "failed" and status == "completed":
         return format_html('<span class="badge badge-bad">Payment failed</span>')
     words = {"accepted": f"{who} arriving", "arrived": f"{who} at pickup", "in_progress": "On trip",
@@ -358,16 +372,20 @@ def wait_badge(since, now=None):
 @register.simple_tag
 def hour_chart(rows, compare=None):
     """
-    Grouped bars, cars vs bikes per hour (A01 "Completed trips by hour"): 700×220 viewBox, 5 grid lines,
-    12 px bars with 3 px rounded tops, labels every second hour. Each bar has a <title> for hover.
+    Grouped bars, cars vs bikes vs haulage per hour (A01 "Completed trips by hour"): 700×220 viewBox, 5 grid lines,
+    rounded bar tops, labels every second hour. Haulage bars appear once there is haulage. Each bar has a <title>.
     """
     W, H, LEFT, BASE, TOP = 700, 220, 40, 194, 10
-    top = max([max(r["car"], r["bike"]) for r in rows] + [1])
+    series = [("car", "#1A78A8", "Cars"), ("bike", "#D9730D", "Bikes")]
+    if any(r.get("haul") for r in rows):
+        series.append(("haul", "#2E8B6A", "Haulage"))
+    bw = 12 if len(series) == 2 else 9
+    top = max([max(r.get(k, 0) for k, _, _ in series) for r in rows] + [1])
     step = max(1, top // 4)
     nice = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000]
     step = next((n for n in nice if n * 4 >= top), step)
     ymax = step * 4
-    parts = [f'<svg class="chart-svg" viewBox="0 0 {W} {H}" role="img" aria-label="Completed trips per hour, cars and bikes">']
+    parts = [f'<svg class="chart-svg" viewBox="0 0 {W} {H}" role="img" aria-label="Completed trips per hour by service">']
     for i in range(5):
         y = BASE - (BASE - TOP) * i / 4
         parts.append(f'<line x1="{LEFT}" x2="{W}" y1="{y:.1f}" y2="{y:.1f}" stroke="#E6E1D8" stroke-width="1"/>'
@@ -376,15 +394,15 @@ def hour_chart(rows, compare=None):
     slot = (W - LEFT) / n
     for i, r in enumerate(rows):
         cx = LEFT + slot * i + slot / 2
-        for j, (key, color, name) in enumerate((("car", "#1A78A8", "Cars"), ("bike", "#D9730D", "Bikes"))):
-            v = r[key]
+        for j, (key, color, name) in enumerate(series):
+            v = r.get(key, 0)
             h = (BASE - TOP) * v / ymax
-            x = cx - 13 + j * 14
+            x = cx - (len(series) * (bw + 2)) / 2 + j * (bw + 2)
             y = BASE - h
             if v:
                 rr = min(3, h)
-                parts.append(f'<path class="bar" d="M{x:.1f} {BASE} V{y + rr:.1f} Q{x:.1f} {y:.1f} {x + rr:.1f} {y:.1f} H{x + 12 - rr:.1f} '
-                             f'Q{x + 12:.1f} {y:.1f} {x + 12:.1f} {y + rr:.1f} V{BASE} Z" fill="{color}"><title>{r["label"]} · {name}: {v:,}</title></path>')
+                parts.append(f'<path class="bar" d="M{x:.1f} {BASE} V{y + rr:.1f} Q{x:.1f} {y:.1f} {x + rr:.1f} {y:.1f} H{x + bw - rr:.1f} '
+                             f'Q{x + bw:.1f} {y:.1f} {x + bw:.1f} {y + rr:.1f} V{BASE} Z" fill="{color}"><title>{r["label"]} · {name}: {v:,}</title></path>')
         if i % 2 == 0:
             parts.append(f'<text x="{cx:.1f}" y="212" text-anchor="middle" font-size="11" fill="#6B645A">{r["label"]}</text>')
     parts.append("</svg>")

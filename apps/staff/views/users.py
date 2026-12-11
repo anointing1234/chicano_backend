@@ -47,6 +47,8 @@ class UserListView(generics.ListAPIView):
             qs = qs.filter(provider_profile__service="car")
         elif role == "rider":
             qs = qs.filter(provider_profile__service="bike")
+        elif role == "hauler":
+            qs = qs.filter(provider_profile__service="haul")
         elif role == "staff":
             qs = qs.filter(is_staff=True)
         if p.get("status"):

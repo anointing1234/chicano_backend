@@ -14,7 +14,7 @@ from math import asin, cos, radians, sin, sqrt
 
 EARTH_RADIUS_KM = 6371.0
 ROAD_FACTOR = 1.35                      # roads are longer than the straight line
-AVG_SPEED_KMH = {"car": 22.0, "bike": 30.0}   # Lagos average in traffic (tune with real data)
+AVG_SPEED_KMH = {"car": 22.0, "bike": 30.0, "haul": 18.0}   # Lagos average in traffic (tune with real data)
 
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:

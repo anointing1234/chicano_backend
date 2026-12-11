@@ -8,7 +8,11 @@ Every transition:
   4. notifies the other party (push; the app also sees it on its next poll).
 
 Cars carry passengers; bikes are the dispatch service and carry packages, so bike messages talk about deliveries.
+Haulage (trucks and buses) uses the same lifecycle; its messages talk about jobs.
 """
+from datetime import timedelta
+
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Avg, F
 from django.utils import timezone
@@ -24,7 +28,7 @@ from .models import (ACTIVE_STATUSES, PROVIDER_BUSY_STATUSES, CancelledBy, Offer
 
 # from-status -> allowed to-statuses
 TRANSITIONS = {
-    RideStatus.AWAITING_PAYMENT: {RideStatus.SEARCHING, RideStatus.CANCELLED},   # transfer trips: dispatch only after the money arrives
+    RideStatus.AWAITING_PAYMENT: {RideStatus.SEARCHING, RideStatus.SCHEDULED, RideStatus.CANCELLED},   # transfer trips: dispatch only after the money arrives
     RideStatus.SCHEDULED: {RideStatus.SEARCHING, RideStatus.CANCELLED},
     RideStatus.SEARCHING: {RideStatus.ACCEPTED, RideStatus.CANCELLED, RideStatus.NO_PROVIDER},
     RideStatus.ACCEPTED: {RideStatus.ARRIVED, RideStatus.CANCELLED, RideStatus.SEARCHING},   # SEARCHING = provider dropped it
@@ -50,8 +54,8 @@ def _is_delivery(ride) -> bool:
 
 
 def _job(ride) -> str:
-    """'trip' for cars, 'delivery' for bikes."""
-    return "delivery" if _is_delivery(ride) else "trip"
+    """'trip' for cars, 'delivery' for bikes, 'job' for haulage."""
+    return "delivery" if _is_delivery(ride) else "job" if ride.service == "haul" else "trip"
 
 
 def _provider_notify(ride, title, body):
@@ -63,7 +67,7 @@ def _provider_notify(ride, title, body):
 @transaction.atomic
 def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_address: str, dropoff_address: str,
                  pickup_note: str = "", stop_addresses: list[str] | None = None, scheduled_for=None,
-                 package: dict | None = None) -> Ride:
+                 package: dict | None = None, haul: dict | None = None) -> Ride:
     """
     Book at the locked quote price. Starts dispatch immediately (or at scheduled time).
     Bike (dispatch) bookings need the package and recipient: `package`, or an older app's note (see rides/delivery.py).
@@ -79,6 +83,9 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
     if quote.ride_type.service == "bike":
         from .delivery import package_from_request
         package_fields = package_from_request(package, pickup_note)
+    elif quote.ride_type.service == "haul":
+        from .haulage import haul_from_request
+        package_fields = haul_from_request(haul, quote.ride_type, quote.helpers_count)
     if Ride.objects.filter(customer=customer, status__in=ACTIVE_STATUSES).exists():
         raise Conflict("active_ride_exists", "You already have a ride in progress.")
     if payment_method == "card":
@@ -88,7 +95,7 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
         from apps.payments.paystack import paystack_enabled
         if not paystack_enabled():
             raise ApiError("transfer_unavailable", "Bank transfer isn't available yet. Choose cash or wallet.")
-        if scheduled_for:
+        if scheduled_for and quote.ride_type.service != "haul":
             raise ApiError("transfer_not_for_scheduled", "Scheduled trips can be paid in cash or from your wallet.")
     if payment_method == "wallet":
         from apps.payments.services import ensure_wallet
@@ -129,6 +136,13 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
 def start_after_payment(ride: Ride) -> Ride:
     """Transfer trip: the money is in escrow (Paystack webhook, re-queried). Now find a driver/rider."""
     ride = Ride.objects.select_for_update().get(pk=ride.pk)
+    if ride.scheduled_for and ride.scheduled_for > timezone.now() + timedelta(minutes=dispatch.scheduled_lead_minutes(ride)):
+        # Haulage booked ahead and paid by transfer: keep the money in escrow and dispatch at the scheduled time.
+        _transition(ride, RideStatus.SCHEDULED, None, "payment_received")
+        ride.payment_status = "paid"
+        ride.save()
+        _customer_notify(ride, "Payment received", "Your transfer arrived. Your job is booked for the time you chose.")
+        return ride
     _transition(ride, RideStatus.SEARCHING, None, "payment_received")
     ride.payment_status = "paid"
     ride.save()
@@ -181,11 +195,8 @@ def cancel_by_customer(ride: Ride, reason: str = "") -> Ride:
     if fee:
         from apps.payments.services import charge_cancellation_fee
         charge_cancellation_fee(ride)
-<<<<<<< HEAD
-=======
     else:
         _refund_transfer_if_any(ride)
->>>>>>> 2c55045 (commited)
     _provider_notify(ride, f"{_job(ride).capitalize()} cancelled", f"The customer cancelled this {_job(ride)}.")
     return ride
 
@@ -396,10 +407,7 @@ def cancel_by_staff(ride: Ride, staff_user, reason: str) -> Ride:
     ride.needs_manual_dispatch = False
     ride.save()
     RideOffer.objects.filter(ride=ride, status=OfferStatus.SENT).update(status=OfferStatus.WITHDRAWN)
-<<<<<<< HEAD
-=======
     _refund_transfer_if_any(ride, "Cancelled by our team: your transfer is back in your wallet")
->>>>>>> 2c55045 (commited)
     job = _job(ride)
     _customer_notify(ride, f"{job.capitalize()} cancelled", f"Our team cancelled this {job}. You won't be charged.")
     _provider_notify(ride, f"{job.capitalize()} cancelled", f"Our team cancelled this {job}.")

@@ -1,0 +1,15 @@
+{% load dashboard_tags %}
+{# Inbox rows (live-refreshed every 4 s). Unanswered chats first, then open, then ended. #}
+{% for c in chats %}
+<a class="wc-item{% if c.pk|stringformat:'s' == current %} active{% endif %}{% if c.staff_unread and c.status == 'open' %} unread{% endif %}{% if c.status == 'closed' %} ended{% endif %}"
+   href="{% url 'dashboard:chat_thread' c.pk %}{% if show != 'open' %}?show={{ show }}{% endif %}"{% if c.pk|stringformat:'s' == current %} aria-current="true"{% endif %}>
+  <span class="avatar md wc-av">{{ c.visitor_name|initials }}</span>
+  <span class="wc-item-main">
+    <span class="wc-item-top"><strong>{{ c.visitor_name }}</strong><time datetime="{{ c.last_message_at|date:'c' }}">{{ c.last_message_at|ago }}</time></span>
+    <span class="wc-item-last">{% if c.last_sender == "agent" %}<b>You:</b> {% elif c.last_sender == "system" %}<i>{% endif %}{{ c.last_text|truncatechars:70 }}{% if c.last_sender == "system" %}</i>{% endif %}</span>
+  </span>
+  {% if c.staff_unread and c.status == 'open' %}<span class="wc-unread" aria-label="{{ c.staff_unread }} new">{{ c.staff_unread }}</span>{% elif c.status == 'closed' %}<span class="wc-ended">Ended</span>{% endif %}
+</a>
+{% empty %}
+<div class="wc-empty-list">{% icon "inbox" 26 %}<p>{% if show == "closed" %}No ended chats.{% elif f.q %}No chats match “{{ f.q }}”.{% else %}No open chats. New ones from the website appear here straight away.{% endif %}</p></div>
+{% endfor %}

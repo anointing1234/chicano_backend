@@ -6,7 +6,7 @@
 {% block content %}
 <div class="page-header">
   <div><h1>Good day, {{ request.user.first_name|default:"team" }}</h1>
-    <p>{{ period.label }} · {% if service == "car" %}cars only{% elif service == "bike" %}bikes only{% else %}cars and bikes{% endif %}. Figures come straight from the database.</p></div>
+    <p>{{ period.label }} · {% if service == "car" %}cars only{% elif service == "bike" %}bikes only{% elif service == "haul" %}haulage only{% else %}all services{% endif %}. Figures come straight from the database.</p></div>
   {% include "dashboard/dashboards/_toolbar.html" %}
 </div>
 

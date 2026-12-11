@@ -86,9 +86,9 @@
     data.drivers.forEach(function (d) {
       // Board markers: a small vehicle pill (cars wide, bikes tall), green available · orange to pickup · ink on trip.
       var color = PHASE[d.phase || (d.on_trip ? "trip" : "available")];
-      var bike = d.service === "bike";
-      L.marker([d.lat, d.lng], { icon: L.divIcon({ className: "", iconSize: bike ? [12, 20] : [22, 12], iconAnchor: bike ? [6, 10] : [11, 6],
-          html: '<span class="vmark' + (bike ? " bike" : "") + '" style="background:' + color + '"></span>' }) })
+      var bike = d.service === "bike", haul = d.service === "haul";   // trucks: a longer, chunkier pill
+      L.marker([d.lat, d.lng], { icon: L.divIcon({ className: "", iconSize: bike ? [12, 20] : (haul ? [30, 14] : [22, 12]), iconAnchor: bike ? [6, 10] : (haul ? [15, 7] : [11, 6]),
+          html: '<span class="vmark' + (bike ? " bike" : (haul ? " haul" : "")) + '" style="background:' + color + '"></span>' }) })
         .bindTooltip(esc(d.name)).on("click", function () { showPanel(driverHtml(d)); }).addTo(layer);
       bounds.push([d.lat, d.lng]);
     });
@@ -112,7 +112,7 @@
     var html = '<div class="map-fallback" role="img" aria-label="Positions of online drivers and riders (street map unavailable offline)">';
     data.drivers.forEach(function (d, i) {
       var cls = (d.phase === "trip" || (!d.phase && d.on_trip)) ? "pin-busy" : (d.phase === "pickup" ? "pin-pickup" : "pin-car");
-      html += '<button type="button" class="pin ' + cls + (d.service === "bike" ? " pin-bike" : "") + '" style="' + pos(d.lat, d.lng) + '" data-d="' + i + '" aria-label="' + esc(d.name) + '"></button>';
+      html += '<button type="button" class="pin ' + cls + (d.service === "bike" ? " pin-bike" : (d.service === "haul" ? " pin-haul" : "")) + '" style="' + pos(d.lat, d.lng) + '" data-d="' + i + '" aria-label="' + esc(d.name) + '"></button>';
     });
     data.rides.forEach(function (r, i) {
       html += '<button type="button" class="pin pin-ride" style="' + pos(r.lat, r.lng) + '" data-r="' + i + '" aria-label="Waiting ride at ' + esc(r.pickup) + '"></button>';

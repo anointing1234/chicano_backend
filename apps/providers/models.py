@@ -61,7 +61,7 @@ class ProviderProfile(BaseModel):
     @property
     def kind(self) -> str:
         """"driver" or "rider": use this word in UI copy."""
-        return "driver" if self.service == Service.CAR else "rider"
+        return "rider" if self.service == Service.BIKE else "driver"     # cars and haulage: "driver"
 
     @property
     def acceptance_rate(self) -> float:
@@ -86,7 +86,7 @@ class VehicleStatus(models.TextChoices):
 class Vehicle(BaseModel):
     """A car (drivers) or a motorbike (riders). A provider can have several; one is active."""
     provider = models.ForeignKey(ProviderProfile, on_delete=models.CASCADE, related_name="vehicles")
-    kind = models.CharField(max_length=4, choices=Service.choices, help_text="car or bike (matches the provider's service)")
+    kind = models.CharField(max_length=4, choices=Service.choices, help_text="car, bike or haul (matches the provider's service)")
     make = models.CharField(max_length=40)
     model = models.CharField(max_length=40)
     year = models.PositiveSmallIntegerField()
@@ -94,6 +94,9 @@ class Vehicle(BaseModel):
     plate_number = models.CharField(max_length=15, unique=True)
     seats = models.PositiveSmallIntegerField(default=4)
     ride_types = models.ManyToManyField("pricing.RideType", blank=True, help_text="Ride types this vehicle may serve (set on approval).")
+    # Haulage: the class the driver applied with (e.g. haul_dyna). Staff confirm it when approving the vehicle.
+    requested_ride_type = models.ForeignKey("pricing.RideType", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    capacity_kg = models.PositiveIntegerField(null=True, blank=True, help_text="Haulage: what the truck can carry.")
     # Bike kit (ignored for cars). Riders need their own helmet to go online.
     has_rider_helmet = models.BooleanField(default=False)
     has_delivery_box = models.BooleanField(default=False, help_text="Top box or delivery bag for packages.")
@@ -113,12 +116,16 @@ class DocumentType(models.TextChoices):
     VEHICLE_REGISTRATION = "vehicle_registration", "Vehicle / bike registration"
     NATIONAL_ID = "national_id", "National ID (NIN)"
     PROFILE_PHOTO = "profile_photo", "Profile photo"
+    ROADWORTHINESS = "roadworthiness", "Road worthiness certificate (trucks and buses)"
 
 
 # Documents a provider must have APPROVED before their account can be approved.
 REQUIRED_DOCUMENTS = {
     Service.CAR: [DocumentType.DRIVERS_LICENCE, DocumentType.INSURANCE, DocumentType.VEHICLE_REGISTRATION],
     Service.BIKE: [DocumentType.RIDERS_LICENCE, DocumentType.INSURANCE, DocumentType.VEHICLE_REGISTRATION],
+    # Haulage: commercial (class E/F/G) licence, goods-in-transit or vehicle insurance, registration and road worthiness.
+    Service.HAUL: [DocumentType.DRIVERS_LICENCE, DocumentType.INSURANCE, DocumentType.VEHICLE_REGISTRATION,
+                   DocumentType.ROADWORTHINESS],
 }
 
 

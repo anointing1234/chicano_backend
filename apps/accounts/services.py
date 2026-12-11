@@ -143,3 +143,13 @@ def tokens_for(user: User) -> dict:
     refresh = RefreshToken.for_user(user)
     refresh["roles"] = user.roles
     return {"access": str(refresh.access_token), "refresh": str(refresh)}
+
+def codes_shown_on_screen() -> bool:
+    """
+    TEMPORARY (until the Termii sender ID is approved): send SMS codes back to the app so people can still
+    log in and confirm a payout account. Turn off on Render with OTP_RETURN_CODE_IN_RESPONSE=false.
+    """
+    import os
+
+    return settings.OTP_DEBUG_RETURN_CODE or os.environ.get(
+        "OTP_RETURN_CODE_IN_RESPONSE", "true").strip().lower() in ("1", "true", "yes", "on")

@@ -54,7 +54,7 @@
 <form class="filters" method="get" data-autosubmit aria-label="Filter payouts">
   {% if batch_all %}<input type="hidden" name="batch" value="all">{% endif %}
   <div class="f"><label for="svc">Service</label><select id="svc" name="svc"><option value="">All</option>
-    <option value="car"{% if svc == "car" %} selected{% endif %}>Drivers · cars</option><option value="bike"{% if svc == "bike" %} selected{% endif %}>Riders · bikes</option></select></div>
+    <option value="car"{% if svc == "car" %} selected{% endif %}>Drivers · cars</option><option value="bike"{% if svc == "bike" %} selected{% endif %}>Riders · bikes</option><option value="haul"{% if svc == "haul" %} selected{% endif %}>Haulage drivers</option></select></div>
   <div class="f"><label for="status">Status</label><select id="status" name="status"><option value="">All</option>
     {% for v, l in statuses %}<option value="{{ v }}"{% if status == v %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
   <div class="f add"><label for="bank">Bank</label><select id="bank" name="bank"><option value="">Any</option>
@@ -79,7 +79,7 @@
       <tr>
         <td class="check"><input type="checkbox" name="ids" value="{{ p.pk }}" form="payout-bulk" aria-label="Select {{ p.provider.user.full_name }}"></td>
         <td class="primary"><div class="person"><span class="avatar">{{ p.provider.user.full_name|initials }}</span><div><a class="cell-main" href="{% url 'dashboard:provider_detail' p.provider.pk %}?tab=earnings">{{ p.provider.user.full_name }}</a>
-          <div class="cell-sub">{% if p.provider.service == "bike" %}Rider{% else %}Driver{% endif %} · {{ p.bank_name }} •••• {{ p.bank_account_number|slice:"-4:" }}</div></div></div></td>
+          <div class="cell-sub">{% if p.provider.service == "bike" %}Rider{% elif p.provider.service == "haul" %}Haulage driver{% else %}Driver{% endif %} · {{ p.bank_name }} •••• {{ p.bank_account_number|slice:"-4:" }}</div></div></div></td>
         <td class="tabular">{{ p.trips|num }}</td>
         <td class="tabular">{{ p.gross|naira }}</td>
         <td class="tabular">{% if p.commission %}−{{ p.commission|naira }}{% else %}—{% endif %}</td>

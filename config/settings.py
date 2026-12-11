@@ -84,6 +84,7 @@ INSTALLED_APPS = [
     "apps.rides",      # rides, stops, offers (dispatch), events, ratings
     "apps.payments",   # payment methods, wallet, promos, provider earnings + payouts
     "apps.support",    # tickets, lost items, SOS alerts, notifications
+    "apps.calls",      # in-app calls (LiveKit), recorded for quality and safety
     "apps.staff",      # Super Admin business actions + optional JSON API (no models of its own)
     "apps.dashboard",  # Super Admin web dashboard: Django templates, HTML/CSS/JS (no models)
 ]
@@ -154,11 +155,19 @@ USE_TZ = True  # all datetimes in the API are ISO 8601 with offset
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"     # `collectstatic` target; WhiteNoise serves it in production
 MEDIA_URL = "/media/"
-MEDIA_ROOT = BASE_DIR / "media"  # document uploads; use S3-compatible storage in production
+MEDIA_ROOT = BASE_DIR / "media"  # only used when MEDIA_STORAGE=filesystem
+# Largest photo or document the apps may upload (the apps shrink photos to well under 1 MB first).
+MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "15")) * 1024 * 1024
 
 
+# Uploaded files (profile photos, licences, support attachments).
+#   database   (default) kept in Postgres via apps.core.storage.DatabaseStorage: survives Render restarts and
+#              deploys, needs no extra service. Images are shrunk to <=1600 px JPEG on the way in.
+#   filesystem MEDIA_ROOT on local disk. Only for local experiments: Render's disk is wiped on every restart.
+MEDIA_STORAGE = os.environ.get("MEDIA_STORAGE", "database").strip().lower()
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": {"BACKEND": "apps.core.storage.DatabaseStorage" if MEDIA_STORAGE == "database"
+                else "django.core.files.storage.FileSystemStorage"},
     # Compressed (gzip/brotli) files with a content hash in the name, so browsers can cache CSS/JS
     # forever and still get the new version after every deploy.
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
@@ -170,6 +179,14 @@ WHITENOISE_MAX_AGE = 60 * 60 * 24 * 365 if not DEBUG else 0
 # The Expo app on a phone does not need CORS (it is not a browser), but Expo Web and
 # the Super Admin web app do. List their origins here.
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:8081,http://localhost:19006")
+# The public website (its live chat calls /api/v1/chat/). Comma-separated, e.g.
+#   WEBSITE_ORIGINS=https://chicanocruise.com,https://www.chicanocruise.com
+WEBSITE_ORIGINS = env_list("WEBSITE_ORIGINS", "http://localhost:5173,http://localhost:4173")
+CORS_ALLOWED_ORIGINS = [*CORS_ALLOWED_ORIGINS, *[o for o in WEBSITE_ORIGINS if o not in CORS_ALLOWED_ORIGINS]]
+# The apps send an Idempotency-Key header on bookings and money actions (so a retry can't charge twice).
+# Browsers refuse custom headers unless the server lists them, so add it to the default list.
+from corsheaders.defaults import default_headers  # noqa: E402
+CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key", "x-chat-token")
 
 # --------------------------------------------------------------------------- DRF
 REST_FRAMEWORK = {
@@ -194,7 +211,14 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # Basic abuse protection; OTP endpoints add their own stricter scope.
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
-    "DEFAULT_THROTTLE_RATES": {"otp": "5/min", "location": "120/min", "bank_account": "5/min"},
+    "DEFAULT_THROTTLE_RATES": {
+        "otp": "5/min", "location": "120/min", "bank_account": "5/min",
+        # Website live chat, per visitor IP: new chats, messages, and the page checking for replies (every 4 s while open).
+        "webchat_start": os.environ.get("WEBCHAT_START_RATE", "8/hour"),
+        "webchat_send": os.environ.get("WEBCHAT_SEND_RATE", "30/min"),
+        "webchat_poll": os.environ.get("WEBCHAT_POLL_RATE", "40/min"),
+        "calls": "12/min",
+    },
     # Behind a proxy (Render: 1) rate limits must use the real client IP, not a spoofable
     # X-Forwarded-For header, or the 5-per-minute OTP limit can be bypassed.
     "NUM_PROXIES": int(os.environ["NUM_PROXIES"]) if os.environ.get("NUM_PROXIES") else (1 if ON_RENDER else None),
@@ -298,18 +322,45 @@ PAYSTACK_ACCEPT_LEGACY_SIGNATURE = env_bool("PAYSTACK_ACCEPT_LEGACY_SIGNATURE", 
 PAYSTACK_WEBHOOK_TOLERANCE_SECONDS = 300
 PAYSTACK_CHECK_WEBHOOK_IP = env_bool("PAYSTACK_CHECK_WEBHOOK_IP", False)        # extra layer; needs NUM_PROXIES set right on Render
 PAYSTACK_BASE_URL = os.environ.get("PAYSTACK_BASE_URL", "https://api.paystack.co")
-PAYSTACK_DVA_BANK = os.environ.get("PAYSTACK_DVA_BANK", "titan-paystack")      # test mode: test-bank
+# Test mode is automatic: a test key (sk_test_...) switches on Paystack's test bank, and no payout hold.
+PAYSTACK_TEST_MODE = PAYSTACK_SECRET_KEY.startswith("sk_test_")
+PAYSTACK_DVA_BANK = os.environ.get("PAYSTACK_DVA_BANK", "test-bank" if PAYSTACK_TEST_MODE else "titan-paystack")
 PAYSTACK_ESCROW_MINUTES = max(15, int(os.environ.get("PAYSTACK_ESCROW_MINUTES", "15")))   # Paystack's minimum is 15
 PAYSTACK_TRANSFER_APPROVAL_TOKEN = os.environ.get("PAYSTACK_TRANSFER_APPROVAL_TOKEN", "")
 PAYSTACK_MIN_BALANCE_ALERT = int(os.environ.get("PAYSTACK_MIN_BALANCE_ALERT", "50000000"))   # kobo (₦500,000)
 PAYSTACK_CUSTOMER_EMAIL_DOMAIN = os.environ.get("PAYSTACK_CUSTOMER_EMAIL_DOMAIN", "pay.chicanocruise.com")
 FINANCE_ALERT_EMAILS = env_list("FINANCE_ALERT_EMAILS", "")
-PAYOUT_HOLD_HOURS = 48                                                          # no payouts after a bank account change
+# No payouts for this long after a payout-account change (anti-fraud). Off in test mode: Paystack's test
+# accounts never match the driver's name, which would otherwise hold every test payout for 2 days.
+PAYOUT_HOLD_HOURS = int(os.environ.get("PAYOUT_HOLD_HOURS", "0" if PAYSTACK_TEST_MODE else "48"))
 
 from apps.payments.constants import DEBT_LIMIT_DEFAULT, DEBT_LIMIT_MAX, DEBT_LIMIT_MIN  # noqa: E402
 PROVIDER_DEBT_LIMIT_AMOUNT = int(os.environ.get("PROVIDER_DEBT_LIMIT_AMOUNT", str(DEBT_LIMIT_DEFAULT)))   # kobo
 DISPATCH_OFFER_SECONDS = int(os.environ.get("DISPATCH_OFFER_SECONDS", "15"))
 DISPATCH_RADIUS_KM = float(os.environ.get("DISPATCH_RADIUS_KM", "5"))
+# Trucks and buses are fewer and travel further to a job, so haulage searches a wider area.
+DISPATCH_RADIUS_KM_HAUL = float(os.environ.get("DISPATCH_RADIUS_KM_HAUL", "30"))
+# Scheduled trips start looking for a driver this long before pickup (trucks need more notice).
+SCHEDULED_DISPATCH_LEAD_MINUTES = 15
+SCHEDULED_DISPATCH_LEAD_MINUTES_HAUL = 60
+# Chicano Haulage: price of each loader the customer asks for (kobo, default ₦5,000).
+HAUL_HELPER_FEE_AMOUNT = int(os.environ.get("HAUL_HELPER_FEE_AMOUNT", "500000"))
+
+# --------------------------------------------------------------------------- in-app calls (LiveKit) + recordings
+# LiveKit Cloud project (Settings > Keys). Empty = calling switched off; the apps hide the Call buttons.
+LIVEKIT_URL = os.environ.get("LIVEKIT_URL", "")                 # wss://<project>.livekit.cloud
+LIVEKIT_API_KEY = os.environ.get("LIVEKIT_API_KEY", "")
+LIVEKIT_API_SECRET = os.environ.get("LIVEKIT_API_SECRET", "")
+# Private bucket for recordings (Cloudflare R2 recommended). Without it calls still work but aren't recorded.
+RECORDING_S3_ENDPOINT = os.environ.get("RECORDING_S3_ENDPOINT", "")    # https://<account id>.r2.cloudflarestorage.com
+RECORDING_S3_BUCKET = os.environ.get("RECORDING_S3_BUCKET", "")
+RECORDING_S3_ACCESS_KEY = os.environ.get("RECORDING_S3_ACCESS_KEY", "")
+RECORDING_S3_SECRET_KEY = os.environ.get("RECORDING_S3_SECRET_KEY", "")
+RECORDING_S3_REGION = os.environ.get("RECORDING_S3_REGION", "auto")
+CALL_RECORDING_ENABLED = os.environ.get("CALL_RECORDING_ENABLED", "true").lower() == "true"
+CALL_RECORDING_RETENTION_DAYS = int(os.environ.get("CALL_RECORDING_RETENTION_DAYS", "180"))
+# Customer and driver can still call each other this long after the trip (lost items).
+CALL_AFTER_TRIP_MINUTES = int(os.environ.get("CALL_AFTER_TRIP_MINUTES", "30"))
 DISPATCH_MAX_OFFERS = int(os.environ.get("DISPATCH_MAX_OFFERS", "3"))
 PROVIDER_LOCATION_FRESH_SECONDS = 120
 FARE_QUOTE_TTL_SECONDS = 600
@@ -339,11 +390,13 @@ if PAYMENT_GATEWAY not in ("dummy", "paystack", "fake"):
     raise ImproperlyConfigured("PAYMENT_GATEWAY must be dummy, paystack or fake.")
 if PAYMENT_GATEWAY == "fake" and not DEBUG:
     raise ImproperlyConfigured("PAYMENT_GATEWAY=fake is for development only: it makes up account numbers.")
+if PAYMENT_GATEWAY == "paystack" and "PASTE" in PAYSTACK_SECRET_KEY.upper():
+    raise ImproperlyConfigured("Paste your Paystack secret key into PAYSTACK_SECRET_KEY (Paystack Dashboard > Settings > API Keys & Webhooks).")
 if PAYMENT_GATEWAY == "paystack" and not (PAYSTACK_SECRET_KEY and (PAYSTACK_WEBHOOK_SECRET or PAYSTACK_ACCEPT_LEGACY_SIGNATURE)):
     raise ImproperlyConfigured("PAYMENT_GATEWAY=paystack needs PAYSTACK_SECRET_KEY (and PAYSTACK_WEBHOOK_SECRET once Paystack-Signature is on).")
 if PAYMENT_GATEWAY == "paystack" and not DEBUG and PAYSTACK_SECRET_KEY.startswith("sk_test_") and env_bool("PAYSTACK_REQUIRE_LIVE_KEY", False):
     raise ImproperlyConfigured("PAYSTACK_REQUIRE_LIVE_KEY is on but PAYSTACK_SECRET_KEY is a test key.")
-if PAYMENT_GATEWAY == "paystack" and not DEBUG and not PAYSTACK_TRANSFER_APPROVAL_TOKEN:
+if PAYMENT_GATEWAY == "paystack" and not DEBUG and not PAYSTACK_TEST_MODE and not PAYSTACK_TRANSFER_APPROVAL_TOKEN:
     raise ImproperlyConfigured("Set PAYSTACK_TRANSFER_APPROVAL_TOKEN (a long random string) so only Paystack can call the transfer approval URL.")
 if not (DEBT_LIMIT_MIN <= PROVIDER_DEBT_LIMIT_AMOUNT <= DEBT_LIMIT_MAX):
     raise ImproperlyConfigured("PROVIDER_DEBT_LIMIT_AMOUNT must be between 0 and 2000000 kobo (₦0 to ₦20,000).")

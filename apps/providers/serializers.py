@@ -6,13 +6,18 @@ from apps.core.models import Service
 from .models import ProviderDocument, ProviderProfile, Vehicle
 
 
+from apps.pricing.models import RideType  # noqa: E402
+
 class VehicleSerializer(serializers.ModelSerializer):
     ride_types = serializers.SlugRelatedField(slug_field="code", many=True, read_only=True)
+    requested_ride_type = serializers.SlugRelatedField(
+        slug_field="code", queryset=RideType.objects.filter(service="haul", is_active=True), required=False, allow_null=True,
+        help_text="Chicano Haulage: the truck or bus class, e.g. haul_dyna (GET /ride-types/?service=haul).")
 
     class Meta:
         model = Vehicle
-        fields = ["id", "kind", "make", "model", "year", "color", "plate_number", "seats", "ride_types",
-                  "has_rider_helmet", "has_delivery_box", "has_reflective_vest", "has_passenger_helmet",
+        fields = ["id", "kind", "make", "model", "year", "color", "plate_number", "seats", "ride_types", "requested_ride_type",
+                  "capacity_kg", "has_rider_helmet", "has_delivery_box", "has_reflective_vest", "has_passenger_helmet",
                   "status", "is_active", "created_at"]
         read_only_fields = ["id", "kind", "ride_types", "status", "is_active", "created_at"]
 
@@ -25,12 +30,12 @@ class VehiclePublicSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Vehicle
-        fields = ["kind", "make", "model", "color", "plate_number", "seats"]
+        fields = ["kind", "make", "model", "color", "plate_number", "seats", "capacity_kg"]
 
 
 class ProviderProfileSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
-    kind = serializers.CharField(read_only=True, help_text='"driver" (cars) or "rider" (bikes).')
+    kind = serializers.CharField(read_only=True, help_text='"driver" (cars and haulage) or "rider" (bikes).')
     acceptance_rate = serializers.FloatField(read_only=True)
     cancellation_rate = serializers.FloatField(read_only=True)
     active_vehicle = serializers.SerializerMethodField()
@@ -66,7 +71,7 @@ class ProviderPublicSerializer(serializers.ModelSerializer):
 
 
 class ApplySerializer(serializers.Serializer):
-    service = serializers.ChoiceField(choices=Service.choices, help_text="car = Driver app · Cars, bike = Rider app · Bikes")
+    service = serializers.ChoiceField(choices=Service.choices, help_text="car = Driver app · Cars, bike = Rider app · Bikes, haul = Chicano Haulage Driver")
     city = serializers.CharField(default="Lagos")
     first_name = serializers.CharField(required=False)
     last_name = serializers.CharField(required=False)
@@ -77,6 +82,16 @@ class DocumentSerializer(serializers.ModelSerializer):
         model = ProviderDocument
         fields = ["id", "doc_type", "file", "back_file", "number", "expires_at", "status", "rejection_reason", "reviewed_at", "created_at"]
         read_only_fields = ["id", "status", "rejection_reason", "reviewed_at", "created_at"]
+
+    def validate_file(self, value):
+        from apps.core.storage import validate_upload_size
+
+        return validate_upload_size(value)
+
+    def validate_back_file(self, value):
+        from apps.core.storage import validate_upload_size
+
+        return validate_upload_size(value)
 
 
 class OnboardingStepSerializer(serializers.Serializer):

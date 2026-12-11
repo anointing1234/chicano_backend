@@ -20,6 +20,8 @@ Creates:
                                      +2348050000003 under review (documents to approve)
   * Riders     (Rider app · Bikes):  +2348070000001 approved/online (Yaba),
                                      +2348070000002 under review
+  * Haulage    (Chicano Haulage Driver): +2348090000001 Dyna, approved/online (Lekki),
+                                     +2348090000002 Hiace bus, approved/online (Victoria Island)
   * Promo codes WELCOME10 (10% off first ride, max ₦1,000) and BIKE300 (₦300 off bike rides)
   * Weekly incentives for drivers and riders
 
@@ -84,6 +86,9 @@ PROVIDERS = [
     ("+2348050000003", "Kelechi", "Ibe", "car", ProviderStatus.UNDER_REVIEW, IKEJA, ("Honda", "Accord", 2014, "Blue", "APP553KD"), []),
     ("+2348070000001", "Musa", "Ibrahim", "bike", ProviderStatus.APPROVED, YABA, ("Bajaj", "Boxer 150", 2022, "Red", "YAB12QK"), ["bike"]),
     ("+2348070000002", "Sani", "Abubakar", "bike", ProviderStatus.UNDER_REVIEW, YABA, ("TVS", "HLX 125", 2023, "Blue", "KTU77RB"), []),
+    # Chicano Haulage drivers (vehicle classes come from migration pricing 0004)
+    ("+2348090000001", "Bello", "Adamu", "haul", ProviderStatus.APPROVED, LEKKI, ("Toyota", "Dyna", 2015, "White", "LSD301XA"), ["haul_mini", "haul_dyna"]),
+    ("+2348090000002", "Femi", "Adeyemi", "haul", ProviderStatus.APPROVED, VI, ("Toyota", "Hiace", 2018, "White", "EKY662BC"), ["haul_hiace"]),
 ]
 
 DEMO_PHONES = STAFF_PHONES + [c[0] for c in CUSTOMERS] + [p[0] for p in PROVIDERS]
@@ -112,7 +117,7 @@ class Command(BaseCommand):
             "  Swagger:     http://localhost:8000/api/docs/\n"
             "  Dashboard:   http://localhost:8000/dashboard/  admin@chicanocruise.test / " + opts["password"] + "\n"
             "  Customer:    +2348030000001 (OTP debug_code is returned by /auth/otp/request/)\n"
-            "  Driver:      +2348050000001   Rider: +2348070000001\n"
+            "  Driver:      +2348050000001   Rider: +2348070000001   Haulage: +2348090000001\n"
             "  Keep demo drivers/riders online: python manage.py dispatch_worker --keep-demo-fresh"))
 
     # ------------------------------------------------------------------ reset
@@ -142,6 +147,8 @@ class Command(BaseCommand):
                 booking_fee_amount=booking, cancellation_fee_amount=cancel, wait_per_min_amount=wait,
                 commission_percent=commission))
             out[code] = rt
+        for rt in RideType.objects.filter(service="haul"):     # created with their fares by migration pricing 0004
+            out[rt.code] = rt
         self.stdout.write(f"  ride types + Lagos fares: {', '.join(out)}")
         return out
 
@@ -190,7 +197,9 @@ class Command(BaseCommand):
             make, model, year, colour, plate = veh
             vehicle, _ = Vehicle.objects.update_or_create(plate_number=plate, defaults=dict(
                 provider=profile, kind=service, make=make, model=model, year=year, color=colour,
-                seats=1 if service == "bike" else (6 if model == "Sienna" else 4),
+                seats=1 if service == "bike" else (6 if model == "Sienna" else 14 if model == "Hiace" else 4),
+                requested_ride_type=types[codes[-1]] if service == "haul" and codes else None,
+                capacity_kg=types[codes[-1]].capacity_kg if service == "haul" and codes else None,
                 has_rider_helmet=service == "bike", has_delivery_box=service == "bike", has_reflective_vest=service == "bike",
                 status=VehicleStatus.APPROVED if approved else VehicleStatus.PENDING, is_active=True))
             vehicle.ride_types.set([types[c] for c in codes])

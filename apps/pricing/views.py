@@ -19,7 +19,7 @@ class RideTypeListView(generics.ListAPIView):
         summary="List ride types",
         description=("**GET /api/v1/ride-types/?service=car|bike** · Bearer token.\n\n"
                      "User app · Cars sends `service=car` (Standard, XL, Premium). User app · Bikes sends `service=bike`."),
-        parameters=[OpenApiParameter("service", str, enum=["car", "bike"], required=False)],
+        parameters=[OpenApiParameter("service", str, enum=["car", "bike", "haul"], required=False)],
         responses={200: RideTypeSerializer(many=True), **errors(401)},
     )
     def get(self, request, *args, **kwargs):
@@ -28,4 +28,4 @@ class RideTypeListView(generics.ListAPIView):
     def get_queryset(self):
         qs = RideType.objects.filter(is_active=True)
         service = self.request.query_params.get("service")
-        return qs.filter(service=service) if service in ("car", "bike") else qs
+        return qs.filter(service=service) if service in ("car", "bike", "haul") else qs

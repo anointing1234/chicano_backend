@@ -22,6 +22,9 @@ class RideType(BaseModel):
     name = models.CharField(max_length=40)
     description = models.CharField(max_length=120, blank=True)
     seats = models.PositiveSmallIntegerField(default=4)
+    # Haulage only: "goods" (trucks) or "people" (buses), and what a truck can carry.
+    category = models.CharField(max_length=10, blank=True, choices=[("goods", "Goods"), ("people", "People")])
+    capacity_kg = models.PositiveIntegerField(null=True, blank=True)
     min_vehicle_year = models.PositiveSmallIntegerField(null=True, blank=True, help_text="e.g. Premium requires 2019+.")
     is_active = models.BooleanField(default=True)
     sort_order = models.PositiveSmallIntegerField(default=0)
@@ -92,6 +95,7 @@ class FareQuote(BaseModel):
     discount_amount = models.PositiveIntegerField(default=0)
     total_amount = models.PositiveIntegerField(help_text="What the customer pays (kobo).")
     breakdown = models.JSONField(default=dict)
+    helpers_count = models.PositiveSmallIntegerField(default=0, help_text="Haulage: loaders priced into this quote.")
     promo = models.ForeignKey("payments.PromoCode", null=True, blank=True, on_delete=models.SET_NULL)
     expires_at = models.DateTimeField()
     used_at = models.DateTimeField(null=True, blank=True)

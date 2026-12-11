@@ -7,7 +7,7 @@
 {% block content %}
 <div class="page-header">
   <div><h1>{% if customers_only %}Users{% else %}All accounts{% endif %}</h1>
-    <p>{% if customers_only %}{{ page.paginator.count|num }} user{{ page.paginator.count|pluralize }} · booking cars and bikes · {{ cities.0 }}{% else %}{{ page.paginator.count|num }} accounts · customers, drivers, riders and staff{% endif %}</p></div>
+    <p>{% if customers_only %}{{ page.paginator.count|num }} user{{ page.paginator.count|pluralize }} · booking cars, bikes and haulage · {{ cities.0 }}{% else %}{{ page.paginator.count|num }} accounts · customers, drivers, riders and staff{% endif %}</p></div>
   <div class="page-actions"><a class="btn btn-secondary export" href="{% query export='csv' page='' %}">{% icon "download" 17 %}Export</a></div>
 </div>
 
@@ -20,12 +20,13 @@
   <div class="f"><label for="uses">Uses</label><select id="uses" name="uses"><option value="">All</option>
     <option value="both"{% if uses == "both" %} selected{% endif %}>Cars + bikes</option>
     <option value="car"{% if uses == "car" %} selected{% endif %}>Cars only</option>
-    <option value="bike"{% if uses == "bike" %} selected{% endif %}>Bikes only</option></select></div>
+    <option value="bike"{% if uses == "bike" %} selected{% endif %}>Bikes only</option>
+    <option value="haul"{% if uses == "haul" %} selected{% endif %}>Haulage</option></select></div>
   {% else %}
   <div class="f"><label for="role">Role</label><select id="role" name="role"><option value="">All</option>
     <option value="customer"{% if role == "customer" %} selected{% endif %}>Customers</option>
     <option value="driver"{% if role == "driver" %} selected{% endif %}>Drivers (cars)</option>
-    <option value="rider"{% if role == "rider" %} selected{% endif %}>Riders (bikes)</option>
+    <option value="rider"{% if role == "rider" %} selected{% endif %}>Riders (bikes)</option><option value="hauler"{% if role == "hauler" %} selected{% endif %}>Haulage drivers</option>
     <option value="staff"{% if role == "staff" %} selected{% endif %}>Staff</option></select></div>
   {% endif %}
   <div class="f"><label for="joined">Joined</label><select id="joined" name="joined"><option value="">Any time</option>
@@ -58,11 +59,7 @@
         <td class="check"><input type="checkbox" name="ids" value="{{ u.pk }}" form="bulk-form" aria-label="Select {{ u.full_name|default:u.phone }}"></td>
         <td class="primary"><div class="person"><span class="avatar" aria-hidden="true">{{ u.full_name|default:u.phone|initials }}</span>
           <div><a class="cell-main" href="{% if customers_only %}{% query user=u.pk %}{% else %}{% url 'dashboard:user_detail' u.pk %}{% endif %}">{{ u.full_name|default:"No name yet" }}</a><div class="cell-sub">{{ u.email|default:"no email" }}</div></div></div></td>
-<<<<<<< HEAD
-        <td class="mono nowrap">{{ u.phone|spaced_phone }}</td>
-=======
         <td class="mono nowrap">{{ u.phone|spaced_phone|truncatechars:15 }}</td>
->>>>>>> 2c55045 (commited)
         <td>{% badge u.status %}</td>
         <td>{% if u.phone_verified_at %}<span class="badge badge-info nodot">Verified</span>{% else %}<span class="badge badge-neutral nodot">Unverified</span>{% endif %}</td>
         {% if customers_only %}
@@ -131,11 +128,12 @@
       {% badge p.status %}
       {% if p.phone_verified_at %}<span class="badge badge-info nodot">Phone verified</span>{% else %}<span class="badge badge-neutral nodot">Phone not verified</span>{% endif %}
       {% if drawer.methods %}<span class="badge badge-neutral nodot">{% for m in drawer.methods %}{% if not forloop.first %} + {% endif %}{{ m|label|lower|capfirst }}{% endfor %}</span>{% endif %}
-      {% if drawer.uses_car %}{% service_tag "car" %}{% endif %}{% if drawer.uses_bike %}{% service_tag "bike" %}{% endif %}
+      {% if drawer.uses_car %}{% service_tag "car" %}{% endif %}{% if drawer.uses_bike %}{% service_tag "bike" %}{% endif %}{% if drawer.uses_haul %}{% service_tag "haul" %}{% endif %}
     </div>
     <div class="ministats">
       <div class="ministat"><div class="lbl">Car trips</div><div class="val">{{ drawer.car_trips|num }}</div></div>
       <div class="ministat"><div class="lbl">Bike trips</div><div class="val">{{ drawer.bike_trips|num }}</div></div>
+      {% if drawer.haul_trips %}<div class="ministat"><div class="lbl">Haulage jobs</div><div class="val">{{ drawer.haul_trips|num }}</div></div>{% endif %}
       <div class="ministat"><div class="lbl">Lifetime spend</div><div class="val">{{ drawer.spend|short_naira }}</div></div>
     </div>
     <div>

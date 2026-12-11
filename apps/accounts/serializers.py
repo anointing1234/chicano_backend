@@ -21,7 +21,7 @@ class OtpVerifySerializer(serializers.Serializer):
     app = serializers.ChoiceField(
         choices=AppKind.choices,
         help_text=(
-            "Which app is logging in. user_cars / user_bikes create a customer profile on first login. "
+            "Which app is logging in. user_cars / user_bikes / user_haul create a customer profile on first login. "
             "driver_cars / rider_bikes do not create anything: call POST /provider/apply/ next if "
             "`roles` has no driver/rider."
         ),
@@ -47,6 +47,11 @@ class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["first_name", "last_name", "email", "photo"]
+
+    def validate_photo(self, value):
+        from apps.core.storage import validate_upload_size
+
+        return validate_upload_size(value)
 
 
 class AuthResponseSerializer(serializers.Serializer):

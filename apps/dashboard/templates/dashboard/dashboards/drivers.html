@@ -14,47 +14,38 @@
 
 {% url 'dashboard:providers' as pu %}{% url 'dashboard:documents' as du %}{% url 'dashboard:payouts' as payu %}
 <div class="stats">
-<<<<<<< HEAD
-  {% include "dashboard/partials/stat.html" with title="Online drivers · cars" icon="car" value=f.on_car|num desc=f.on_car_desc href=pu|add:"?service=car&online=yes" %}
-  {% include "dashboard/partials/stat.html" with title="Online riders · bikes" icon="bike" value=f.on_bike|num desc=f.on_bike_desc href=pu|add:"?service=bike&online=yes" %}
-=======
   {% include "dashboard/partials/stat.html" with title="Online drivers · cars" icon="car" value=f.on_car|num desc=f.on_car_desc href=pu|add:"?kind=car&online=yes" %}
   {% include "dashboard/partials/stat.html" with title="Online riders · bikes" icon="bike" value=f.on_bike|num desc=f.on_bike_desc href=pu|add:"?kind=bike&online=yes" %}
->>>>>>> 2c55045 (commited)
+  {% include "dashboard/partials/stat.html" with title="Online haulage · trucks" icon="truck" value=f.on_haul|num desc=f.on_haul_desc href=pu|add:"?kind=haul&online=yes" %}
   {% include "dashboard/partials/stat.html" with title="Pending approvals" icon="hourglass" value=f.pending|num d=f.pending_delta desc=f.pending_desc alert=f.pending href=pu|add:"?status=under_review" %}
   {% include "dashboard/partials/stat.html" with title="Document / vehicle issues" icon="alert" value=f.issues|num d=f.issues_delta desc=f.issues_desc alert=f.issues href=pu|add:"?docs=expiring" %}
   {% include "dashboard/partials/stat.html" with title=f.earn_title icon="wallet" value=f.earned d=f.earned_delta desc=f.earned_desc %}
   {% include "dashboard/partials/stat.html" with title="Acceptance · drivers" icon="check" value=f.acc_car d=f.acc_car_d desc=f.target_desc %}
   {% include "dashboard/partials/stat.html" with title="Acceptance · riders" icon="check" value=f.acc_bike d=f.acc_bike_d desc=f.target_desc %}
+  {% include "dashboard/partials/stat.html" with title="Acceptance · haulage" icon="check" value=f.acc_haul d=f.acc_haul_d desc=f.target_desc %}
   {% include "dashboard/partials/stat.html" with title="Pending payouts" icon="bank" value=f.payouts desc=f.payouts_desc href=payu %}
 </div>
 
 <div class="grid grid-2">
   <section class="card" aria-labelledby="map-h">
-    <div class="card-head"><div><h2 id="map-h">Cars and bikes on the map</h2></div>
+    <div class="card-head"><div><h2 id="map-h">Drivers, riders and trucks on the map</h2></div>
       {% if can.dispatch %}<a class="btn btn-secondary" href="{% url 'dashboard:dispatch' %}">{% icon "radar" 17 %}Open dispatch</a>{% endif %}</div>
     <div class="map-shell"><div class="map skeleton" data-live-map="{% url 'dashboard:live_data' %}" data-every="15000" data-no-zoom aria-label="Live positions of drivers and riders"></div>
       <div class="map-panel" data-map-panel hidden></div></div>
-    <div class="map-legend"><span><i class="avail"></i>Available</span><span><i class="pickup"></i>To pickup</span><span><i class="trip"></i>On trip</span><span><i class="off"></i>Offline</span><span><i class="car-o"></i>Car</span><span><i class="bike-o"></i>Bike</span></div>
+    <div class="map-legend"><span><i class="avail"></i>Available</span><span><i class="pickup"></i>To pickup</span><span><i class="trip"></i>On trip</span><span><i class="off"></i>Offline</span><span><i class="car-o"></i>Car</span><span><i class="bike-o"></i>Bike</span><span><i class="haul-o"></i>Truck / bus</span></div>
   </section>
 
   <section class="card" aria-labelledby="pipe-h">
-<<<<<<< HEAD
-    <div class="card-head"><div><h2 id="pipe-h">Onboarding pipeline</h2><p>Applications in progress, last 30 days{% if service == 'car' %} · cars{% elif service == 'bike' %} · bikes{% endif %}</p></div></div>
-    {% if f.pipeline_applied %}
-      <div class="hbars">
-        {% for s in f.pipeline %}<div class="hbar"><span>{{ s.label }}</span><div class="hbar-track"><div class="hbar-fill{% if service == 'bike' %} bike{% endif %}" style="width:{{ s.pct }}%"></div></div><strong>{{ s.n|num }}</strong></div>{% endfor %}
-=======
     <div class="card-head"><div><h2 id="pipe-h">Onboarding pipeline</h2><p>Applications in progress, last 30 days</p></div>
       <div class="segmented" role="group" aria-label="Service">
         <a class="seg{% if pipe == 'all' %} active{% endif %}" href="{% query pipe='' %}">All</a>
         <a class="seg{% if pipe == 'car' %} active{% endif %}" href="{% query pipe='car' %}">{% icon "car" 15 %}Cars</a>
         <a class="seg{% if pipe == 'bike' %} active{% endif %}" href="{% query pipe='bike' %}">{% icon "bike" 15 %}Bikes</a>
+        <a class="seg{% if pipe == 'haul' %} active{% endif %}" href="{% query pipe='haul' %}">{% icon "truck" 15 %}Haulage</a>
       </div></div>
     {% if f.pipeline_applied %}
       <div class="hbars">
-        {% for s in f.pipeline %}<div class="hbar"><span>{{ s.label }}</span><div class="hbar-track"><div class="hbar-fill{% if pipe == 'bike' %} bike{% endif %}" style="width:{{ s.pct }}%"></div></div><strong>{{ s.n|num }}</strong></div>{% endfor %}
->>>>>>> 2c55045 (commited)
+        {% for s in f.pipeline %}<div class="hbar"><span>{{ s.label }}</span><div class="hbar-track"><div class="hbar-fill{% if pipe == 'bike' %} bike{% elif pipe == 'haul' %} haul{% endif %}" style="width:{{ s.pct }}%"></div></div><strong>{{ s.n|num }}</strong></div>{% endfor %}
       </div>
     {% else %}{% include "dashboard/partials/empty.html" with title="No applications in the last 30 days" text="New sign-ups from the Driver and Rider apps show here." icon="people" %}{% endif %}
   </section>
@@ -70,8 +61,8 @@
       <tbody>{% for r in f.expiring %}{% with p=r.doc.provider %}
         <tr>
           <td class="primary"><div class="person"><span class="avatar">{{ p.user.full_name|initials }}</span><div><a class="cell-main" href="{% url 'dashboard:provider_detail' p.pk %}">{{ p.user.full_name }}</a>
-            <div class="cell-sub">{% if p.service == "bike" %}Rider · bike{% else %}Driver · car{% endif %}{% if r.vehicle %} {{ r.vehicle.plate_number }}{% endif %}</div></div></div></td>
-          <td>{{ r.doc.get_doc_type_display|cut:" (cars)"|cut:" (bikes)"|cut:", class A" }}</td>
+            <div class="cell-sub">{% if p.service == "bike" %}Rider · bike{% elif p.service == "haul" %}Driver · haulage{% else %}Driver · car{% endif %}{% if r.vehicle %} {{ r.vehicle.plate_number }}{% endif %}</div></div></div></td>
+          <td>{{ r.doc.get_doc_type_display|cut:" (cars)"|cut:" (bikes)"|cut:", class A"|cut:" (trucks and buses)" }}</td>
           <td><span class="badge {% if r.days <= 3 %}badge-bad{% else %}badge-amber{% endif %} nodot">{% if r.days == 0 %}today{% else %}{{ r.days }} day{{ r.days|pluralize }}{% endif %}</span></td>
           <td class="actions right">{% if can.providers_approve %}<form method="post" action="{% url 'dashboard:document_remind' r.doc.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"><button class="btn btn-secondary" type="submit">Remind</button></form>{% endif %}</td>
         </tr>{% endwith %}{% endfor %}</tbody>

@@ -354,7 +354,7 @@ def broadcast_audience(audience: str):
     active = User.objects.filter(status="active", is_active=True)
     if audience == "customers":
         return active.filter(customer_profile__isnull=False)
-    if audience in ("customers_car", "customers_bike"):
+    if audience in ("customers_car", "customers_bike", "customers_haul"):
         service = audience.split("_")[1]
         ids = Ride.objects.filter(service=service, requested_at__gte=recent).values("customer_id")
         return active.filter(pk__in=ids)
@@ -362,6 +362,8 @@ def broadcast_audience(audience: str):
         return active.filter(provider_profile__service="car", provider_profile__status=ProviderStatus.APPROVED)
     if audience == "riders":
         return active.filter(provider_profile__service="bike", provider_profile__status=ProviderStatus.APPROVED)
+    if audience == "haulers":
+        return active.filter(provider_profile__service="haul", provider_profile__status=ProviderStatus.APPROVED)
     if audience == "providers_online":
         return active.filter(provider_profile__is_online=True)
     raise ApiError("validation_error", "Unknown audience.", details={"audience": ["Choose an audience."]})

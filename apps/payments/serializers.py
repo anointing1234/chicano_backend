@@ -39,7 +39,7 @@ class TopUpSerializer(serializers.Serializer):
 
 class PromoValidateSerializer(serializers.Serializer):
     code = serializers.CharField()
-    service = serializers.ChoiceField(choices=[("car", "Car"), ("bike", "Bike")])
+    service = serializers.ChoiceField(choices=[("car", "Car"), ("bike", "Bike"), ("haul", "Haulage")])
 
 
 class PromoPublicSerializer(serializers.ModelSerializer):
@@ -179,6 +179,7 @@ class BankChallengeSerializer(serializers.Serializer):
     resolved_account_name = serializers.CharField(help_text="The name the bank has on the account.")
     otp_sent_to = serializers.CharField()
     expires_at = serializers.DateTimeField()
+    debug_code = serializers.CharField(required=False, help_text="TEMPORARY: the SMS code, while SMS isn't live (OTP_RETURN_CODE_IN_RESPONSE).")
 
 
 class BankAccountConfirmSerializer(serializers.Serializer):

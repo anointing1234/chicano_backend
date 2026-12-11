@@ -39,14 +39,15 @@ def overview(request):
     yesterday = request.GET.get("chart") == "yesterday"
     ctx["chart_yesterday"] = yesterday
     ctx["chart"] = metrics.hourly(period, service, day=timezone.localdate() - timedelta(days=1)) if yesterday else metrics.hourly(period, service)
-    ctx["chart_total"] = sum(r["car"] + r["bike"] for r in ctx["chart"])
+    ctx["chart_total"] = sum(r["car"] + r["bike"] + r.get("haul", 0) for r in ctx["chart"])
+    ctx["chart_has_haul"] = any(r.get("haul") for r in ctx["chart"])
     # Live trip requests (only for staff who may see trips).
     if has_area(request.user, "rides.view"):
         live_status, live_service = request.GET.get("live_status", ""), request.GET.get("live_service", "")
         rides = Ride.objects.select_related("customer", "ride_type").order_by("-requested_at")
         if service:
             rides = rides.filter(service=service)
-        if live_service in ("car", "bike"):
+        if live_service in ("car", "bike", "haul"):
             rides = rides.filter(service=live_service)
         rides = {
             "active": rides.filter(status__in=[RideStatus.SEARCHING, RideStatus.ACCEPTED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS]),
@@ -78,13 +79,8 @@ def customer_dashboard(request):
 def driver_dashboard(request):
     """Fleet board (A05): drivers & riders online, approvals, issues, earnings, acceptance, map, pipeline, expiring documents."""
     period = get_period(request, default="today")
-<<<<<<< HEAD
-    service = current_service(request)        # the top-bar All / Cars / Bikes switch also scopes the pipeline
-    ctx = {"period": period, "ranges": RANGES, "f": metrics.fleet_board(period, service, service)}
-=======
-    pipe = request.GET.get("pipe") if request.GET.get("pipe") in ("car", "bike") else None
+    pipe = request.GET.get("pipe") if request.GET.get("pipe") in ("car", "bike", "haul") else None
     ctx = {"period": period, "ranges": RANGES, "pipe": pipe or "all", "f": metrics.fleet_board(period, current_service(request), pipe)}
->>>>>>> 2c55045 (commited)
     if request.GET.get("export") == "csv":
         f = ctx["f"]
         return csv_response(f"chicano-fleet-{period.date_from}.csv", ["metric", "value", "detail"], [

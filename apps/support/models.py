@@ -91,3 +91,58 @@ class SOSAlert(BaseModel):
     handled_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     notes = models.TextField(blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
+
+
+# --------------------------------------------------------------------------- website live chat
+class WebChatStatus(models.TextChoices):
+    OPEN = "open", "Open"
+    CLOSED = "closed", "Closed"
+
+
+class WebChat(BaseModel):
+    """
+    A live chat started from the public website (the chat button on chicanocruise.com).
+
+    Visitors don't sign in: each conversation has its own secret token, kept by the visitor's browser.
+    Only its SHA-256 is stored, so a database leak can't be used to read or write someone's chat.
+    Staff answer from Dashboard → Live chat.
+    """
+    visitor_name = models.CharField(max_length=80)
+    contact = models.CharField(max_length=120, help_text="+234… phone number or email, as the visitor gave it.")
+    contact_type = models.CharField(max_length=8, default="unknown", help_text="phone | email | unknown")
+    page = models.CharField(max_length=300, blank=True, help_text="Website page the visitor wrote from.")
+    token_hash = models.CharField(max_length=64, unique=True)
+    status = models.CharField(max_length=6, choices=WebChatStatus.choices, default=WebChatStatus.OPEN, db_index=True)
+    assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="web_chats")
+    last_message_at = models.DateTimeField(db_index=True)
+    staff_unread = models.PositiveIntegerField(default=0, help_text="Visitor messages no staff member has opened yet.")
+    visitor_seen_at = models.DateTimeField(null=True, blank=True, help_text="Last time the visitor's page checked for messages.")
+    agent_typing_until = models.DateTimeField(null=True, blank=True)
+    agent_typing_name = models.CharField(max_length=60, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=200, blank=True)
+
+    class Meta(BaseModel.Meta):
+        ordering = ["-last_message_at"]
+
+    def __str__(self):
+        return f"{self.visitor_name} ({self.contact})"
+
+
+class WebChatMessage(models.Model):
+    """One line in a website chat. Sequential ids, so the page can ask for everything after the last one it has."""
+    FROM_CHOICES = [("visitor", "Visitor"), ("agent", "Chicano team"), ("system", "System")]
+
+    id = models.BigAutoField(primary_key=True)
+    chat = models.ForeignKey(WebChat, on_delete=models.CASCADE, related_name="messages")
+    sender = models.CharField(max_length=7, choices=FROM_CHOICES)
+    text = models.TextField(max_length=1000)
+    client_id = models.CharField(max_length=64, blank=True, help_text="Id the visitor's browser gave the message; a resend with the same id is stored once.")
+    agent = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [models.UniqueConstraint(fields=["chat", "client_id"], condition=~models.Q(client_id=""), name="webchat_unique_client_id")]

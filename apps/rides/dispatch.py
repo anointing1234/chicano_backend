@@ -23,7 +23,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.core.geo import eta_seconds, haversine_km
@@ -37,7 +37,7 @@ log = logging.getLogger(__name__)
 def find_candidates(ride: Ride, limit: int = 10, radius_km: float | None = None) -> list[tuple[ProviderProfile, float]]:
     """Nearest eligible providers as [(profile, km), ...], closest first. `radius_km` defaults to DISPATCH_RADIUS_KM
     (staff can search wider from Dispatch)."""
-    radius = radius_km or settings.DISPATCH_RADIUS_KM
+    radius = radius_km or (settings.DISPATCH_RADIUS_KM_HAUL if ride.service == "haul" else settings.DISPATCH_RADIUS_KM)
     fresh_after = timezone.now() - timedelta(seconds=settings.PROVIDER_LOCATION_FRESH_SECONDS)
     already_offered = RideOffer.objects.filter(ride=ride).values_list("provider_id", flat=True)
     busy = Ride.objects.filter(status__in=PROVIDER_BUSY_STATUSES, provider__isnull=False).values_list("provider_id", flat=True)
@@ -77,7 +77,7 @@ def create_offer(ride: Ride, provider: ProviderProfile, km: float, manual: bool 
     ProviderProfile.objects.filter(pk=provider.pk).update(offers_received=F("offers_received") + 1)
     RideEvent.objects.create(ride=ride, event="offer_sent", data={"provider_id": str(provider.id), "km": round(km, 2), "manual": manual})
     from apps.support.services import notify
-    title = "New delivery request" if ride.service == "bike" else "New trip request"
+    title = {"bike": "New delivery request", "haul": "New haulage job"}.get(ride.service, "New trip request")
     notify(provider.user, title, f"{ride.pickup_address} · {offer.eta_to_pickup_s // 60 + 1} min away",
            data={"type": "ride_offer", "offer_id": str(offer.id), "ride_id": str(ride.id)})
     return offer
@@ -117,9 +117,16 @@ def expire_stale_offers() -> int:
     return len(stale)
 
 
+def scheduled_lead_minutes(ride) -> int:
+    return settings.SCHEDULED_DISPATCH_LEAD_MINUTES_HAUL if ride.service == "haul" else settings.SCHEDULED_DISPATCH_LEAD_MINUTES
+
+
 def start_due_scheduled_rides() -> int:
-    """Scheduled rides start searching 15 minutes before pickup time."""
-    due = Ride.objects.filter(status=RideStatus.SCHEDULED, scheduled_for__lte=timezone.now() + timedelta(minutes=15))
+    """Scheduled rides start searching 15 minutes before pickup time (haulage: 60 minutes, trucks travel further)."""
+    now = timezone.now()
+    due = Ride.objects.filter(status=RideStatus.SCHEDULED).filter(
+        Q(service="haul", scheduled_for__lte=now + timedelta(minutes=settings.SCHEDULED_DISPATCH_LEAD_MINUTES_HAUL))
+        | (~Q(service="haul") & Q(scheduled_for__lte=now + timedelta(minutes=settings.SCHEDULED_DISPATCH_LEAD_MINUTES))))
     count = 0
     for ride in due:
         ride.status = RideStatus.SEARCHING
@@ -137,12 +144,15 @@ def retry_waiting_rides() -> None:
 
 
 SEARCH_TIMEOUT_MINUTES = 10
+SEARCH_TIMEOUT_MINUTES_HAUL = 20   # trucks are fewer: keep looking longer
 
 
 def give_up_old_searches() -> int:
     """Rides searching for more than 10 minutes become `no_provider` (the app shows 'No drivers nearby')."""
-    cutoff = timezone.now() - timedelta(minutes=SEARCH_TIMEOUT_MINUTES)
-    old = Ride.objects.filter(status=RideStatus.SEARCHING, updated_at__lt=cutoff).exclude(offers__status=OfferStatus.SENT)
+    now = timezone.now()
+    old = (Ride.objects.filter(status=RideStatus.SEARCHING).exclude(offers__status=OfferStatus.SENT)
+           .filter(Q(service="haul", updated_at__lt=now - timedelta(minutes=SEARCH_TIMEOUT_MINUTES_HAUL))
+                   | (~Q(service="haul") & Q(updated_at__lt=now - timedelta(minutes=SEARCH_TIMEOUT_MINUTES)))))
     count = 0
     for ride in old:
         ride.status = RideStatus.NO_PROVIDER
@@ -154,7 +164,7 @@ def give_up_old_searches() -> int:
             with transaction.atomic():
                 refund_escrow_to_wallet(ride, "No driver or rider was free: your transfer is back in your wallet")
         from apps.support.services import notify
-        notify(ride.customer, "No riders available" if ride.service == "bike" else "No drivers available",
+        notify(ride.customer, {"bike": "No riders available", "haul": "No trucks available"}.get(ride.service, "No drivers available"),
                "We couldn't find anyone nearby. Please try again.",
                data={"type": "ride_update", "ride_id": str(ride.id), "status": ride.status})
         count += 1

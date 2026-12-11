@@ -7,7 +7,7 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <h1>{% if ride.service == "bike" %}Delivery{% else %}Trip{% endif %} {{ ride|trip_ref }}</h1>
+    <h1>{% if ride.service == "bike" %}Delivery{% elif ride.service == "haul" %}Haulage job{% else %}Trip{% endif %} {{ ride|trip_ref }}</h1>
     <p>{% service_tag ride.service %}{% if dispute %}<span class="badge badge-bad">Disputed</span>{% else %}{% ride_badge ride %}{% endif %}
       <span>{{ ride.requested_at|date:"D j M" }} · {{ ride.pickup_address|truncatechars:26 }} → {{ ride.dropoff_address|truncatechars:26 }}</span></p>
   </div>
@@ -41,6 +41,22 @@
   </div>
 
   <div class="stack">
+    {% if calls %}
+    <section class="card" aria-labelledby="calls-h">
+      <div class="card-head"><div><h2 id="calls-h">Calls on this trip</h2><p>In-app calls, recorded for quality and safety</p></div><a class="btn btn-ghost btn-sm" href="{% url 'dashboard:calls' %}?q={{ ride.pk|stringformat:'s'|slice:':8' }}">All calls</a></div>
+      <ul class="call-list">
+      {% for c in calls %}
+        <li>
+          <div class="call-row"><span class="call-ic{% if c.status == 'missed' or c.status == 'declined' %} warn{% endif %}">{% icon "phone" 15 %}</span>
+            <div class="call-main"><strong>{% if c.caller_role == "customer" %}Customer{% elif ride.service == "bike" %}Rider{% else %}Driver{% endif %} called</strong>
+              <span class="muted small">{{ c.created_at|date:"H:i" }} · {{ c.get_status_display }}{% if c.duration_s %} · {{ c.duration_s|mmss }}{% endif %}</span></div></div>
+          {% if c.recording_status == "ready" %}<audio class="rec" controls preload="none" src="{% url 'dashboard:call_recording' c.pk %}" aria-label="Recording of this call"></audio>
+          {% elif c.recording_status == "failed" %}<span class="chip bad small">Not recorded</span>{% elif c.recording_status == "recording" %}<span class="chip warn small">Recording…</span>{% endif %}
+        </li>
+      {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
     {% if dispute %}
     <section class="card" aria-labelledby="dp-h">
       <div class="card-head"><div><h2 id="dp-h">Dispute</h2></div><span class="badge badge-amber">{{ dispute.get_status_display }} · {{ dispute_age }}</span></div>
@@ -80,6 +96,20 @@
         <label class="choice"><input type="radio" name="resolution" value="{{ refundable }}">Full {{ refundable|naira }}</label>
       </div>
       <button class="btn btn-primary btn-block" type="button" data-review-refund>{% icon "check" 17 %}Review refund</button>
+    </section>
+    {% endif %}
+
+    {% if ride.service == "haul" %}
+    <section class="card" aria-labelledby="hl-h">
+      <div class="card-head"><div><h2 id="hl-h">{% if ride.ride_type.category == "people" %}Passengers{% else %}Load{% endif %}</h2>
+        <p>{{ ride.ride_type.name }} · {{ ride.ride_type.description }}</p></div>
+        {% if ride.scheduled_for %}<span class="badge badge-amber">{% icon "clock" 14 %}For {{ ride.scheduled_for|date:"D j M, H:i" }}</span>{% endif %}</div>
+      <div class="package-box">{% if ride.ride_type.category == "people" %}{% icon "bus" 20 %}{% else %}{% icon "truck" 20 %}{% endif %}<div>
+        {% if ride.ride_type.category == "people" %}<div class="t">{{ ride.passengers|default:"—" }} passenger{{ ride.passengers|pluralize }}</div>
+        {% else %}<div class="t">{{ ride.cargo_description|default:"Not described" }}</div>
+          <div class="s">{% if ride.cargo_weight_kg %}About {{ ride.cargo_weight_kg|num }} kg · {% endif %}{% if ride.helpers_count %}{{ ride.helpers_count }} loader{{ ride.helpers_count|pluralize }} booked{% else %}No loaders{% endif %}</div>{% endif %}
+        {% if ride.ride_type.category == "people" and ride.cargo_description %}<div class="s">{{ ride.cargo_description }}</div>{% endif %}
+      </div></div>
     </section>
     {% endif %}
 

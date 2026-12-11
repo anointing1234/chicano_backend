@@ -112,7 +112,11 @@ class VehicleApproveForm(forms.Form):
         super().__init__(*args, **kwargs)
         types = RideType.objects.filter(service=vehicle.kind, is_active=True).order_by("sort_order") if vehicle else []
         self.fields["ride_types"].choices = [
-            (t.code, f"{t.name}{f' (vehicles {t.min_vehicle_year} or newer)' if t.min_vehicle_year else ''}") for t in types]
+            (t.code, f"{t.name}{f' · {t.description}' if t.service == 'haul' and t.description else ''}"
+                     f"{f' (vehicles {t.min_vehicle_year} or newer)' if t.min_vehicle_year else ''}") for t in types]
+        # Haulage: tick the class the driver applied with (staff can change it).
+        if vehicle and vehicle.requested_ride_type_id and not self.is_bound:
+            self.initial["ride_types"] = [vehicle.requested_ride_type.code]
 
 
 class TicketReplyForm(forms.Form):
@@ -141,8 +145,10 @@ AUDIENCES = [
     ("customers", "All customers"),
     ("customers_car", "Customers who rode a car in the last 90 days"),
     ("customers_bike", "Customers who rode a bike in the last 90 days"),
+    ("customers_haul", "Customers who booked haulage in the last 90 days"),
     ("drivers", "All approved drivers (cars)"),
     ("riders", "All approved riders (bikes)"),
+    ("haulers", "All approved haulage drivers (trucks and buses)"),
     ("providers_online", "Drivers and riders online right now"),
 ]
 
@@ -230,7 +236,7 @@ class IncentiveForm(SectionedFormMixin, NairaFieldsMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["service"].choices = [("car", "Drivers (cars)"), ("bike", "Riders (bikes)")]
+        self.fields["service"].choices = [("car", "Drivers (cars)"), ("bike", "Riders (bikes)"), ("haul", "Haulage drivers")]
 
     def clean(self):
         data = super().clean()

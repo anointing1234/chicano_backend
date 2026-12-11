@@ -4,7 +4,7 @@ CSRF token that redirects back (POST → redirect → GET). Every view checks th
 """
 from django.urls import path
 
-from .views import admin, auth, dashboards, growth, payments, payouts, providers, support, trips, users
+from .views import admin, auth, calls, chat, dashboards, growth, payments, payouts, providers, support, trips, users
 
 app_name = "dashboard"
 
@@ -35,6 +35,14 @@ urlpatterns = [
     path("promotions/new/", growth.promo_edit, name="promo_new"),
     path("promotions/<uuid:pk>/", growth.promo_edit, name="promo_edit"),
     path("support/", support.support_home, name="support"),
+    path("calls/", calls.calls, name="calls"),                                                       # in-app calls + recordings
+    path("calls/<uuid:pk>/recording/", calls.call_recording, name="call_recording"),
+    path("chat/", chat.inbox, name="chat"),                                                          # website live chat
+    path("chat/<uuid:pk>/", chat.inbox, name="chat_thread"),
+    path("chat/<uuid:pk>/messages/", chat.messages_since, name="chat_messages"),                     # JSON, polled
+    path("chat/<uuid:pk>/reply/", chat.reply, name="chat_reply"),
+    path("chat/<uuid:pk>/typing/", chat.typing, name="chat_typing"),
+    path("chat/<uuid:pk>/<str:action>/", chat.chat_action, name="chat_action"),                        # close | reopen | assign_me
     path("support/tickets/bulk/", support.ticket_bulk, name="ticket_bulk"),                         # assign_me | resolve
     path("support/tickets/<uuid:pk>/", support.ticket_detail, name="ticket_detail"),
     path("support/tickets/<uuid:pk>/reply/", support.ticket_reply, name="ticket_reply"),

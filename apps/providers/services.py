@@ -48,7 +48,7 @@ def onboarding_checklist(profile: ProviderProfile) -> dict:
 
     steps = [
         {"key": "personal_details", "title": "Personal details", "state": "done" if user.first_name and user.last_name else "todo"},
-        {"key": "vehicle", "title": "Your car" if profile.service == "car" else "Your bike",
+        {"key": "vehicle", "title": {"car": "Your car", "bike": "Your bike", "haul": "Your truck or bus"}.get(profile.service, "Your vehicle"),
          "state": "todo" if not vehicle else ("done" if vehicle.status == VehicleStatus.APPROVED else "in_review")},
         {"key": "documents", "title": "Documents", "state": docs_step,
          "documents": [{"doc_type": t, "state": doc_state(t),
@@ -82,11 +82,8 @@ def set_online(profile: ProviderProfile, online: bool) -> ProviderProfile:
             raise Conflict("no_approved_vehicle", "Add a vehicle and wait for approval before going online.")
         if profile.service == "bike" and not vehicle.has_rider_helmet:
             raise Conflict("helmet_required", "Riders need their own helmet to go online. Add it to your bike details.")
-<<<<<<< HEAD
-=======
         from apps.payments.psp import check_debt_limit
         check_debt_limit(profile)       # 409 debt_limit_reached: commission owed from cash trips is over the limit
->>>>>>> 2c55045 (commited)
         expired = profile.documents.filter(status=DocumentStatus.APPROVED, expires_at__lt=timezone.localdate())
         expired_types = list(expired.values_list("doc_type", flat=True))   # read before the update below
         if expired_types:
@@ -112,6 +109,16 @@ def add_vehicle(profile: ProviderProfile, data: dict) -> Vehicle:
     """New vehicle becomes the active one; older ones are deactivated."""
     if data.get("kind") and data["kind"] != profile.service:
         raise ApiError("wrong_vehicle_kind", f"A {profile.kind} account needs a {'car' if profile.service == 'car' else 'bike'}.")
+    if profile.service == "haul":
+        rt = data.get("requested_ride_type")
+        if not rt:
+            raise ApiError("validation_error", "Choose your truck or bus type.", details={"requested_ride_type": ["Required."]})
+        if rt.category == "people":
+            data = {**data, "seats": data.get("seats") or rt.seats}
+        elif not data.get("capacity_kg"):
+            data = {**data, "capacity_kg": rt.capacity_kg}
+    else:
+        data = {k: v for k, v in data.items() if k not in ("requested_ride_type", "capacity_kg")}
     profile.vehicles.update(is_active=False)
     vehicle = Vehicle.objects.create(provider=profile, **{**data, "kind": profile.service, "is_active": True})
     maybe_submit_for_review(profile)

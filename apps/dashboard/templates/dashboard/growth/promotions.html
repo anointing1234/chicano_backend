@@ -100,9 +100,10 @@
 
       <div><div class="label" style="font-size:13px;font-weight:600;color:var(--text-2);margin-bottom:8px">Applies to</div>
         <div class="chips" role="radiogroup" aria-label="Applies to">
-          <label class="chip-toggle"><input type="radio" name="service" value=""{% if not form.service.value %} checked{% endif %}>Cars + bikes</label>
+          <label class="chip-toggle"><input type="radio" name="service" value=""{% if not form.service.value %} checked{% endif %}>All services</label>
           <label class="chip-toggle"><input type="radio" name="service" value="car"{% if form.service.value == "car" %} checked{% endif %}>Cars only</label>
           <label class="chip-toggle"><input type="radio" name="service" value="bike"{% if form.service.value == "bike" %} checked{% endif %}>Bikes only</label>
+          <label class="chip-toggle"><input type="radio" name="service" value="haul"{% if form.service.value == "haul" %} checked{% endif %}>Haulage only</label>
         </div>
         <label class="check-line" style="margin-top:12px"><input type="checkbox" name="first_ride_only"{% if form.first_ride_only.value %} checked{% endif %} data-preview-first>New users only (first ride{% if form.per_user_limit.value and form.per_user_limit.value != 1 %}s{% endif %})</label>
       </div>

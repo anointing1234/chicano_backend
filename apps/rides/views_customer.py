@@ -63,7 +63,7 @@ class EstimateView(APIView):
         quotes = create_quotes(request.user, v["service"], (v["pickup"]["lat"], v["pickup"]["lng"]),
                                (v["dropoff"]["lat"], v["dropoff"]["lng"]),
                                [{"lat": float(s["lat"]), "lng": float(s["lng"]), "address": s["address"]} for s in v.get("stops", [])],
-                               v.get("promo_code") or None)
+                               v.get("promo_code") or None, helpers=v.get("helpers", 0))
         return Response(FareQuoteSerializer(quotes, many=True).data)
 
 
@@ -85,7 +85,7 @@ class RideListCreateView(generics.ListAPIView):
                    description=("**GET /api/v1/rides/?status=completed,cancelled&service=bike&page=1** · Bearer (customer). "
                                 "Paginated. Upcoming tab: `status=scheduled`."),
                    parameters=[OpenApiParameter("status", str, description="Comma-separated statuses"),
-                               OpenApiParameter("service", str, enum=["car", "bike"])],
+                               OpenApiParameter("service", str, enum=["car", "bike", "haul"])],
                    responses={200: RideListSerializer(many=True), **errors(401, 403)})
     def get(self, request, *args, **kwargs):
         return super().get(request, *args, **kwargs)
@@ -97,10 +97,6 @@ class RideListCreateView(generics.ListAPIView):
                      "or `scheduled` if `scheduled_for` is set. Then poll GET /rides/{id}/.\n\n"
                      "Bike rides are package deliveries: send `package` (kind, size, recipient_name, recipient_phone). "
                      "Without it: 400 `package_required`.\n\n"
-<<<<<<< HEAD
-                     "Errors: 404 `quote_not_found`; 409 `quote_expired`, `quote_used`, `active_ride_exists`; "
-                     "400 `card_required`, `package_required`, `invalid_phone`; 402 `insufficient_wallet`."),
-=======
                      "Transfer trips (`payment_method=transfer`): status `awaiting_payment`; show GET /rides/{id}/escrow/ "
                      "(account number, exact amount, expiry). Dispatch starts when Paystack confirms the money.\n\n"
                      "Send an `Idempotency-Key` header; a retry with the same key returns the first booking.\n\n"
@@ -108,7 +104,6 @@ class RideListCreateView(generics.ListAPIView):
                      "400 `method_not_supported` (card), `transfer_unavailable`, `transfer_not_for_scheduled`, "
                      "`negotiation_unavailable`, `package_required`, `invalid_phone`; 402 `insufficient_wallet`; "
                      "502 `payment_provider_unavailable`."),
->>>>>>> 2c55045 (commited)
         request=RideRequestSerializer,
         responses={201: RideSerializer, **errors(400, 401, 402, 403, 404, 409)},
         examples=[OpenApiExample("Cash car ride", request_only=True, value={
@@ -132,7 +127,7 @@ class RideListCreateView(generics.ListAPIView):
         ride = services.request_ride(request.user, quote_id=v["quote_id"], payment_method=v["payment_method"], card=None,
                                      pickup_address=v["pickup_address"], dropoff_address=v["dropoff_address"],
                                      pickup_note=v.get("pickup_note", ""), stop_addresses=v.get("stop_addresses"),
-                                     scheduled_for=v.get("scheduled_for"), package=v.get("package"))
+                                     scheduled_for=v.get("scheduled_for"), package=v.get("package"), haul=v.get("haul"))
         return Response(RideSerializer(ride, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
@@ -247,12 +242,12 @@ class RideEscrowView(APIView):
                                 "The account belongs to Chicano (Paystack) and works for this trip only. 404 `no_escrow` for other rides."),
                    responses={200: EscrowSerializer, **errors(401, 403, 404)})
     def get(self, request, pk):
-        from apps.payments.psp import current_escrow, escrow_payload, expire_escrow_if_due
+        from apps.payments.psp import check_escrow_now, current_escrow, escrow_payload, expire_escrow_if_due
         ride = _my_ride(request, pk)
         escrow = current_escrow(ride) if ride.payment_method == "transfer" else None
         if not escrow:
             raise ApiError("no_escrow", "This ride isn't paid by transfer.", status_code=404)
-        escrow = expire_escrow_if_due(escrow)
+        escrow = expire_escrow_if_due(check_escrow_now(escrow))
         return Response(EscrowSerializer(escrow_payload(escrow)).data)
 
 

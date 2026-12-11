@@ -18,6 +18,7 @@ class Service(models.TextChoices):
     """The two services. Drivers serve CAR rides; riders serve BIKE rides."""
     CAR = "car", "Car"
     BIKE = "bike", "Bike"
+    HAUL = "haul", "Haulage"     # trucks and buses: Chicano Haulage / Chicano Haulage Driver
 
 
 class BaseModel(models.Model):
@@ -49,3 +50,21 @@ class AuditLog(BaseModel):
 
     def __str__(self):
         return f"{self.action} {self.target_type}:{self.target_id}"
+
+
+class StoredFile(models.Model):
+    """
+    An uploaded file (profile photo, licence, ticket attachment) kept in the database.
+
+    Render's own disk is wiped on every deploy and restart, so files saved there disappear. Keeping the
+    (already shrunk) images in Postgres means they survive restarts with no extra service to set up.
+    Served by apps.core.media.serve_media at MEDIA_URL + name.
+    """
+    name = models.CharField(max_length=255, unique=True)
+    content = models.BinaryField()
+    content_type = models.CharField(max_length=100, default="application/octet-stream")
+    size = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self) -> str:
+        return self.name

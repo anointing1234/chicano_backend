@@ -1,14 +1,8 @@
-{# The one All / Cars / Bikes switch (top bar on desktop/tablet, under the header on phones). Remembered in the session; see access.current_service. #}
+{# All / Cars / Bikes / Haulage switch (remembered in the session; see access.current_service). #}
 {% load dashboard_tags %}
-<<<<<<< HEAD
-<div class="svc-switch" role="group" aria-label="Service">
-  <a href="{% query service='all' page='' kind='' %}" aria-pressed="{% if service == 'all' %}true{% else %}false{% endif %}">All</a>
-  <a href="{% query service='car' page='' kind='' %}" aria-pressed="{% if service == 'car' %}true{% else %}false{% endif %}">{% icon "car" 15 %}Cars</a>
-  <a href="{% query service='bike' page='' kind='' %}" aria-pressed="{% if service == 'bike' %}true{% else %}false{% endif %}">{% icon "bike" 15 %}Bikes</a>
-=======
 <div class="segmented" role="group" aria-label="Service">
   <a class="seg{% if service == 'all' %} active{% endif %}" href="{% query service='all' page='' %}"{% if service == 'all' %} aria-pressed="true"{% endif %}>All</a>
   <a class="seg{% if service == 'car' %} active{% endif %}" href="{% query service='car' page='' %}"{% if service == 'car' %} aria-pressed="true"{% endif %}>{% icon "car" 15 %}Cars</a>
   <a class="seg{% if service == 'bike' %} active{% endif %}" href="{% query service='bike' page='' %}"{% if service == 'bike' %} aria-pressed="true"{% endif %}>{% icon "bike" 15 %}Bikes</a>
->>>>>>> 2c55045 (commited)
+  <a class="seg{% if service == 'haul' %} active{% endif %}" href="{% query service='haul' page='' %}"{% if service == 'haul' %} aria-pressed="true"{% endif %}>{% icon "truck" 15 %}Haulage</a>
 </div>

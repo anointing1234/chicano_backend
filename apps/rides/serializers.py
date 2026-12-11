@@ -14,6 +14,7 @@ from apps.pricing.serializers import RideTypeSerializer
 from apps.providers.serializers import ProviderPublicSerializer, VehiclePublicSerializer
 
 from .delivery import PackageKind, PackageSize, package_payload
+from .haulage import haul_payload
 from .models import PaymentMethodKind, Rating, Ride, RideEvent, RideOffer, RideStatus, RideStop
 
 
@@ -27,13 +28,17 @@ class StopInputSerializer(PointSerializer):
 
 
 class EstimateRequestSerializer(serializers.Serializer):
-    service = serializers.ChoiceField(choices=[("car", "Car"), ("bike", "Bike")])
+    service = serializers.ChoiceField(choices=[("car", "Car"), ("bike", "Bike"), ("haul", "Haulage")])
     pickup = PointSerializer()
     dropoff = PointSerializer()
     stops = StopInputSerializer(many=True, required=False, default=list, help_text="Cars only, max 3.")
     promo_code = serializers.CharField(required=False, allow_blank=True)
+    helpers = serializers.IntegerField(required=False, default=0, min_value=0, max_value=4,
+                                       help_text="Haulage: loaders to help load and offload goods (priced into the quote).")
 
     def validate(self, attrs):
+        if attrs["service"] != "haul":
+            attrs["helpers"] = 0
         if attrs["service"] == "bike" and attrs.get("stops"):
             raise serializers.ValidationError({"stops": ["Bike deliveries go to one drop-off (no extra stops)."]})
         if len(attrs.get("stops") or []) > 3:
@@ -49,6 +54,25 @@ class PackageInputSerializer(serializers.Serializer):
     fragile = serializers.BooleanField(required=False, default=False)
     recipient_name = serializers.CharField(max_length=80, min_length=2)
     recipient_phone = serializers.CharField(max_length=20, help_text="Nigerian mobile, e.g. 0803 412 5567.")
+
+
+class HaulInputSerializer(serializers.Serializer):
+    """Chicano Haulage: what is moved (trucks) or how many travel (buses). Required for haulage bookings."""
+    description = serializers.CharField(max_length=160, required=False, allow_blank=True, default="",
+                                        help_text="Goods: what you're moving, e.g. '40 bags of cement'. Buses: optional trip note.")
+    weight_kg = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=60000)
+    passengers = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=60, help_text="Buses only.")
+
+
+class HaulSerializer(serializers.Serializer):
+    category = serializers.CharField(help_text="goods | people")
+    description = serializers.CharField()
+    weight_kg = serializers.IntegerField(allow_null=True)
+    helpers = serializers.IntegerField()
+    helpers_amount = serializers.IntegerField()
+    passengers = serializers.IntegerField(allow_null=True)
+    capacity = serializers.CharField()
+    scheduled_for = serializers.CharField(allow_null=True)
 
 
 class PackageSerializer(serializers.Serializer):
@@ -74,6 +98,7 @@ class RideRequestSerializer(serializers.Serializer):
                                         help_text="Landmark for the driver/rider, e.g. 'Blue gate, opposite GTBank'.")
     package = PackageInputSerializer(required=False, allow_null=True,
                                      help_text="Bike deliveries: required (older apps may put it in `pickup_note` instead). Ignored for cars.")
+    haul = HaulInputSerializer(required=False, allow_null=True, help_text="Chicano Haulage: required for service=haul.")
     stop_addresses = serializers.ListField(child=serializers.CharField(max_length=255), required=False)
     scheduled_for = serializers.DateTimeField(required=False, allow_null=True, help_text="ISO 8601, 30 min to 7 days ahead.")
 
@@ -111,6 +136,7 @@ class RideSerializer(serializers.ModelSerializer):
     requires_helmet = serializers.SerializerMethodField(help_text="Deprecated: always false (bikes carry packages, not passengers).")
     is_delivery = serializers.SerializerMethodField(help_text="True for bike rides (package delivery).")
     package = serializers.SerializerMethodField(help_text="Bike deliveries: the package and recipient. Null for cars.")
+    haul = serializers.SerializerMethodField(help_text="Chicano Haulage: the load (or passengers). Null for cars and bikes.")
     share_url = serializers.SerializerMethodField()
     my_rating = serializers.SerializerMethodField()
     agreed_amount = serializers.SerializerMethodField(help_text="Name your price (later phase): always null for now.")
@@ -125,7 +151,7 @@ class RideSerializer(serializers.ModelSerializer):
                   "cancellation_fee_amount", "refunded_amount", "payment_method", "payment_status",
                   "pricing_mode", "agreed_amount", "escrow_status", "identity_revealed",
                   "provider", "vehicle", "provider_location", "eta_to_pickup_seconds", "requires_helmet",
-                  "is_delivery", "package", "cancellation_fee_if_cancelled_now", "share_url", "my_rating",
+                  "is_delivery", "package", "haul", "cancellation_fee_if_cancelled_now", "share_url", "my_rating",
                   "requested_at", "accepted_at", "arrived_at", "started_at", "completed_at", "cancelled_at", "cancelled_by", "cancel_reason"]
 
     def get_agreed_amount(self, obj) -> int | None:
@@ -165,6 +191,9 @@ class RideSerializer(serializers.ModelSerializer):
     @extend_schema_field(PackageSerializer(allow_null=True))
     def get_package(self, obj):
         return package_payload(obj)
+
+    def get_haul(self, obj) -> HaulSerializer | None:
+        return haul_payload(obj)
 
     def get_share_url(self, obj) -> str:
         return f"{settings.SHARE_BASE_URL}{obj.share_token}"
@@ -240,21 +269,21 @@ class OfferSerializer(serializers.ModelSerializer):
     stops_count = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     package = serializers.SerializerMethodField(help_text="Bike deliveries: what to collect and who receives it. Null for cars.")
+    haul = serializers.SerializerMethodField(help_text="Chicano Haulage: the load (or passengers). Null for cars and bikes.")
 
     class Meta:
         model = RideOffer
         fields = ["id", "ride", "status", "is_manual", "expires_at", "seconds_left", "service", "ride_type_name",
                   "distance_to_pickup_m", "eta_to_pickup_s", "pickup_address", "pickup_note", "pickup_lat", "pickup_lng",
                   "dropoff_address", "trip_distance_m", "trip_duration_s", "estimated_fare_amount", "payment_method",
-<<<<<<< HEAD
-                  "stops_count", "customer", "package"]
-=======
-                  "pricing_mode", "stops_count", "customer", "package"]
->>>>>>> 2c55045 (commited)
+                  "pricing_mode", "stops_count", "customer", "package", "haul"]
 
     @extend_schema_field(PackageSerializer(allow_null=True))
     def get_package(self, obj):
         return package_payload(obj.ride)
+
+    def get_haul(self, obj) -> HaulSerializer | None:
+        return haul_payload(obj.ride)
 
     def get_seconds_left(self, obj) -> int:
         from django.utils import timezone
@@ -276,6 +305,7 @@ class ProviderTripSerializer(serializers.ModelSerializer):
     helmet_required = serializers.SerializerMethodField(help_text="Deprecated: always false.")
     is_delivery = serializers.SerializerMethodField()
     package = serializers.SerializerMethodField(help_text="Bike deliveries: what to collect and who receives it. Null for cars.")
+    haul = serializers.SerializerMethodField(help_text="Chicano Haulage: the load (or passengers). Null for cars and bikes.")
 
     class Meta:
         model = Ride
@@ -283,7 +313,7 @@ class ProviderTripSerializer(serializers.ModelSerializer):
                   "dropoff_lat", "dropoff_lng", "dropoff_address", "stops", "distance_m", "duration_s",
                   "gross_amount", "discount_amount", "wait_charge_amount", "total_amount", "tip_amount", "commission_amount",
                   "payment_method", "payment_status", "cash_due_amount", "cash_collected_at", "customer",
-                  "is_delivery", "package", "package_collected_at",
+                  "is_delivery", "package", "haul", "package_collected_at",
                   "helmet_required", "helmet_handed_over_at", "helmet_returned_at",
                   "accepted_at", "arrived_at", "started_at", "completed_at", "cancelled_at", "cancel_reason"]
 
@@ -299,6 +329,9 @@ class ProviderTripSerializer(serializers.ModelSerializer):
     @extend_schema_field(PackageSerializer(allow_null=True))
     def get_package(self, obj):
         return package_payload(obj)
+
+    def get_haul(self, obj) -> HaulSerializer | None:
+        return haul_payload(obj)
 
 
 class RideEventSerializer(serializers.ModelSerializer):

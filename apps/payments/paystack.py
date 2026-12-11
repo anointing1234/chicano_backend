@@ -140,7 +140,8 @@ class PaystackClient:
             bank_name=bank.get("name") or account.get("bank_name", ""),
             account_number=account.get("account_number", ""),
             account_name=account.get("account_name", ""),
-            expires_at=expires_at,
+            # Paystack moves expiry times outside 15 min - 8 h into that window: use the time it actually set.
+            expires_at=_parse_time(account.get("account_expires_at") or data.get("account_expires_at")) or expires_at,
         )
 
     def verify_transaction(self, reference: str) -> dict:
@@ -235,6 +236,15 @@ class FakePaystackClient:
 
     def list_transfers(self, start, end) -> list[dict]:
         return list(self.transfers.values())
+
+
+def _parse_time(value) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def get_client():
