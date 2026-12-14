@@ -57,6 +57,8 @@ class UserManager(BaseUserManager):
         extra.setdefault("is_staff", True)
         extra.setdefault("is_superuser", True)
         extra.setdefault("staff_role", StaffRole.SUPER_ADMIN)
+        if extra.get("email"):
+            extra["email"] = self.normalize_email(extra["email"]).lower()   # the dashboard signs staff in by email
         return self.create_user(phone, password, **extra)
 
 
@@ -80,7 +82,8 @@ class User(BaseModel, AbstractBaseUser, PermissionsMixin):
 
     objects = UserManager()
     USERNAME_FIELD = "phone"
-    REQUIRED_FIELDS: list[str] = []
+    # `createsuperuser` also asks for these: the dashboard signs staff in with email + password.
+    REQUIRED_FIELDS: list[str] = ["email", "first_name", "last_name"]
 
     class Meta(BaseModel.Meta):
         indexes = [models.Index(fields=["last_name", "first_name"])]
@@ -149,3 +152,30 @@ class Device(BaseModel):
 
     class Meta(BaseModel.Meta):
         constraints = [models.UniqueConstraint(fields=["push_token"], name="unique_push_token")]
+
+
+class DeletionRequestStatus(models.TextChoices):
+    PENDING = "pending", "Waiting for staff"
+    DELETED = "deleted", "Account deleted"
+    REJECTED = "rejected", "Rejected"
+
+
+class AccountDeletionRequest(BaseModel):
+    """
+    "Delete my account" sent from the website (chicanocruise.com/delete-account/), for people who can't use the app.
+    Staff confirm with the account owner (we text the number when the request arrives), then delete from the dashboard.
+    """
+    phone = models.CharField(max_length=20, db_index=True, help_text="E.164, as typed on the form")
+    name = models.CharField(max_length=120, blank=True)
+    email = models.EmailField(blank=True)
+    reason = models.TextField(blank=True)
+    user = models.ForeignKey("accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="deletion_requests",
+                             help_text="The account with this phone number, if there is one")
+    status = models.CharField(max_length=10, choices=DeletionRequestStatus.choices, default=DeletionRequestStatus.PENDING, db_index=True)
+    handled_by = models.ForeignKey("accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    handled_at = models.DateTimeField(null=True, blank=True)
+    staff_note = models.CharField(max_length=255, blank=True)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+
+    class Meta(BaseModel.Meta):
+        ordering = ["-created_at"]

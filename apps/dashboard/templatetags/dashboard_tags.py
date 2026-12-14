@@ -167,6 +167,7 @@ ICONS = {
     "minus": '<path d="M5 12h14"/>',
     "megaphone": '<path d="M3 10v4h4l8 5V5L7 10z"/><path d="M19 9a4 4 0 0 1 0 6"/>',
     "ban": '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+    "trash": '<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/>',
     "check": '<path d="m5 12 5 5 9-10"/>',
     "message": '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
     "phone": '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
@@ -413,3 +414,10 @@ def hour_chart(rows, compare=None):
 def user_ref(user) -> str:
     """Short account reference, e.g. US-20931F (first 6 hex digits of the user's UUID)."""
     return "US-" + str(getattr(user, "pk", user)).replace("-", "")[:6].upper()
+
+
+@register.filter
+def commission_pct(service):
+    """Chicano's commission for a service: {{ r.ride_type.service|commission_pct }} → "15%"."""
+    from apps.payments.constants import commission_percent_for
+    return f"{commission_percent_for(service)}%"

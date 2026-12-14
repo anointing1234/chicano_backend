@@ -2,7 +2,7 @@
 Paystack money flows (spec section 11), run against the sandbox client (PAYMENT_GATEWAY=fake) and real webhook
 signatures. Covers the rules that must never break:
 
-    commission is a fixed 15%                       test_commission_is_fixed_at_15_percent
+    commission is fixed per service (15/10/20%)     test_commission_is_fixed_per_service
     bank transfer trip: escrow -> dispatch -> trip  test_transfer_trip_end_to_end
     webhook signature, tampering and replays        test_webhook_signature_tamper_and_replay
     money is only posted after re-querying Paystack test_webhook_body_alone_never_posts_money
@@ -85,14 +85,21 @@ def _journals_balance():
 
 
 # ---------------------------------------------------------------------------------------------------------------
-def test_commission_is_fixed_at_15_percent(demo):
+def test_commission_is_fixed_per_service(demo):
+    from apps.payments.constants import COMMISSION_PERCENT_BY_SERVICE
+    from apps.payments.services import commission_on
     from apps.pricing.models import FareRule
-    assert COMMISSION_PERCENT == 15          # changing this needs a code release and a recorded decision
-    rule = FareRule.objects.filter(is_active=True).first()
-    rule.commission_percent = 40
-    rule.save()
-    rule.refresh_from_db()
-    assert rule.commission_percent == 15
+    # changing these needs a code release and a recorded decision
+    assert COMMISSION_PERCENT_BY_SERVICE == {"car": 15, "bike": 10, "haul": 20}
+    assert COMMISSION_PERCENT == 15
+    assert (commission_on(1_000_000, "car"), commission_on(1_000_000, "bike"), commission_on(1_000_000, "haul")) == (150_000, 100_000, 200_000)
+    for service, pct in COMMISSION_PERCENT_BY_SERVICE.items():
+        rule = FareRule.objects.filter(is_active=True, ride_type__service=service).first()
+        assert rule is not None, service
+        rule.commission_percent = 40
+        rule.save()
+        rule.refresh_from_db()
+        assert rule.commission_percent == pct
     from apps.dashboard.forms import FareRuleForm
     assert "commission_percent" not in FareRuleForm().fields
 
@@ -101,6 +108,12 @@ def test_capabilities(demo, client_for, user_by_phone):
     caps = client_for(user_by_phone("+2348030000001")).get("/api/v1/payments/capabilities/").json()
     assert caps["transfer"] and caps["wallet_funding"] and caps["bank_account_verification"]
     assert caps["commission_percent"] == 15 and caps["negotiation"] is True and caps["debt_repayment_data"] is False
+    assert caps["commission_percent_by_service"] == {"car": 15, "bike": 10, "haul": 20}
+    # Drivers/riders get their own service's rate.
+    from apps.providers.models import ProviderProfile
+    for p in ProviderProfile.objects.all()[:20]:
+        got = client_for(p.user).get("/api/v1/payments/capabilities/").json()["commission_percent"]
+        assert got == {"car": 15, "bike": 10, "haul": 20}[p.service], p.service
 
 
 def test_transfer_trip_end_to_end(demo, client_for, user_by_phone):

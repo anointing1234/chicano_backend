@@ -27,6 +27,7 @@ Docs:
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from apps.accounts.views import AccountDeletionRequestView
 from django.urls import include, path
 from django.views.generic import RedirectView
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
@@ -39,6 +40,7 @@ from apps.payments.urls_public import payments_urlpatterns, webhook_urlpatterns
 api_v1 = [
     path("health/", HealthView.as_view(), name="health"),
     path("auth/", include("apps.accounts.urls")),
+    path("account-deletion/", AccountDeletionRequestView.as_view(), name="account-deletion"),   # website form (public)
     path("customer/", include("apps.customers.urls")),
     path("", include("apps.pricing.urls")),        # /ride-types/
     path("rides/", include("apps.rides.urls_customer")),

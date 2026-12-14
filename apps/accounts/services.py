@@ -108,7 +108,7 @@ def issue_otp(phone: str, purpose: str = OtpPurpose.LOGIN) -> tuple[OTPCode, str
             code_hash=_hash_code(phone, code),
             expires_at=timezone.now() + timedelta(seconds=settings.OTP_TTL_SECONDS),
         )
-    send_sms(phone, f"Your Chicano Cruise code is {code}. It expires in {settings.OTP_TTL_SECONDS // 60} minutes.")
+    send_sms(phone, otp_message(code))
     return otp, code
 
 
@@ -138,6 +138,12 @@ def get_or_create_user_for_phone(phone: str) -> tuple[User, bool]:
     return user, created
 
 
+def otp_message(code: str) -> str:
+    """The login-code SMS. Plain ASCII and under 160 characters, so it goes as one SMS (no curly quotes or emoji)."""
+    return (f"Your Chicano Cruise code is {code}. It expires in {settings.OTP_TTL_SECONDS // 60} minutes. "
+            "Do not share it with anyone.")
+
+
 def tokens_for(user: User) -> dict:
     """Issue a JWT pair. Extra claims let the app route without an extra request."""
     refresh = RefreshToken.for_user(user)
@@ -153,3 +159,52 @@ def codes_shown_on_screen() -> bool:
 
     return settings.OTP_DEBUG_RETURN_CODE or os.environ.get(
         "OTP_RETURN_CODE_IN_RESPONSE", "true").strip().lower() in ("1", "true", "yes", "on")
+
+
+# --------------------------------------------------------------------------- account deletion
+def delete_account(user) -> None:
+    """
+    Delete an account: personal details removed, signed out everywhere. Trip and payment records stay (the law
+    requires them) but no longer point to a name, phone, email or photo. Used by the apps (DELETE /auth/me/)
+    and by staff for requests made on the website.
+    """
+    from apps.rides.models import ACTIVE_STATUSES, PROVIDER_BUSY_STATUSES, Ride
+    if Ride.objects.filter(customer=user, status__in=ACTIVE_STATUSES).exists():
+        raise ApiError("active_ride", "Finish or cancel your current ride first.", status_code=409)
+    profile = getattr(user, "provider_profile", None)
+    if profile and Ride.objects.filter(provider=profile, status__in=PROVIDER_BUSY_STATUSES).exists():
+        raise ApiError("active_trip", "Finish your current trip first.", status_code=409)
+    if profile and profile.is_online:
+        type(profile).objects.filter(pk=profile.pk).update(is_online=False)
+    user.first_name, user.last_name, user.email = "Deleted", "User", None
+    user.phone = f"deleted-{user.id.hex[:12]}"
+    user.is_active = False
+    user.photo = None
+    user.save()
+    user.devices.all().delete()
+    try:   # sign out on every phone
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+        for t in OutstandingToken.objects.filter(user=user):
+            BlacklistedToken.objects.get_or_create(token=t)
+    except Exception:   # blacklist app not installed: tokens simply expire
+        pass
+
+
+def request_deletion(phone_raw: str, name: str = "", email: str = "", reason: str = "", ip: str | None = None):
+    """
+    Website request to delete an account. Never says whether the number has an account (no account enumeration).
+    The owner gets an SMS, so a request made by someone else doesn't go unnoticed.
+    """
+    from .models import AccountDeletionRequest, DeletionRequestStatus
+    phone = normalize_phone(phone_raw)
+    user = User.objects.filter(phone=phone, is_active=True).first()
+    if AccountDeletionRequest.objects.filter(phone=phone, status=DeletionRequestStatus.PENDING).exists():
+        return None   # one open request per number is enough
+    req = AccountDeletionRequest.objects.create(phone=phone, name=name[:120], email=email, reason=reason[:2000], user=user, ip=ip)
+    if user:
+        try:
+            send_sms(phone, "Chicano: we received a request to delete your account. Our team will call this number to "
+                            "confirm before anything is deleted. If this wasn't you, reply or call support.")
+        except Exception:
+            log.warning("Couldn't text the owner about deletion request %s", req.pk)
+    return req

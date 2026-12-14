@@ -204,7 +204,7 @@ class IncentiveAward(BaseModel):
 # Accounts (JournalLine.account):
 #   psp_clearing      money Paystack holds for Chicano (in when customers pay, out when payouts go)
 #   escrow            a transfer trip's money, held until the trip ends (owner = ride)
-#   platform_revenue  Chicano's 15% commission
+#   platform_revenue  Chicano's commission (cars 15%, bikes 10%, haulage 20%)
 #   provider_payable  what Chicano owes a driver/rider (owner = provider), mirrors ProviderLedgerEntry for Paystack money
 #   customer_wallet   customers' wallet balances (owner = user)
 #   suspense          money that arrived but didn't match anything (wrong amount, late, unknown): Finance decides

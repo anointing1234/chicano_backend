@@ -49,13 +49,14 @@ class FareRule(BaseModel):
     free_wait_seconds = models.PositiveIntegerField(default=300)
     wait_per_min_amount = models.PositiveIntegerField(default=0, help_text="kobo per minute after the free wait")
     commission_percent = models.DecimalField(max_digits=5, decimal_places=2, default=15, editable=False,
-                                             help_text="Always 15: kept only so old data still loads. The real rule is "
-                                                       "apps.payments.constants.COMMISSION_PERCENT.")
+                                             help_text="Copy of the service's rate (cars 15, bikes 10, haulage 20) for display. The real rule is "
+                                                       "apps.payments.constants.COMMISSION_PERCENT_BY_SERVICE.")
     is_active = models.BooleanField(default=True)
 
     def save(self, *args, **kwargs):
-        from apps.payments.constants import COMMISSION_PERCENT
-        self.commission_percent = COMMISSION_PERCENT   # the commission can't be changed per city or ride type
+        from apps.payments.constants import commission_percent_for
+        # The commission is set per service in code; it can't be changed per city or ride type.
+        self.commission_percent = commission_percent_for(self.ride_type.service if self.ride_type_id else None)
         super().save(*args, **kwargs)
 
     class Meta(BaseModel.Meta):

@@ -24,6 +24,7 @@ NAV = [
         ("haulers", "dashboard:providers", "kind=haul", "Haulage · trucks", "truck", "providers.view", None),
         ("fleet", "dashboard:driver_dashboard", "", "Fleet", "wrench", "providers.view", None),
         ("documents", "dashboard:documents", "", "Documents", "doc", "providers.approve", "documents"),
+        ("deletions", "dashboard:deletion_requests", "", "Deletion requests", "trash", "users.view", "deletions"),
     ]),
     ("Operations", [
         ("trips", "dashboard:trips", "", "Trips", "route", "rides.view", None),
@@ -51,6 +52,7 @@ ACTIVE_FOR = {
     "overview": "overview", "live_data": "overview",
     "customers": "users", "customer_dashboard": "users", "users": "users", "user_detail": "users", "user_status": "users",
     "driver_dashboard": "fleet",
+    "deletion_requests": "deletions",
     "documents": "documents", "document_review": "documents",
     "trips": "trips", "trip_detail": "trips",
     "dispatch": "dispatch", "dispatch_assign": "dispatch",
@@ -73,6 +75,9 @@ def _counts(user) -> dict:
     out = {}
     if has_area(user, "providers.approve"):
         out["documents"] = ProviderDocument.objects.filter(status="pending").count()
+    if has_area(user, "users.view"):
+        from apps.accounts.models import AccountDeletionRequest
+        out["deletions"] = AccountDeletionRequest.objects.filter(status="pending").count()   # website deletion requests
     if has_area(user, "dispatch"):
         out["dispatch"] = Ride.objects.filter(status="searching", needs_manual_dispatch=True).count()
     if has_area(user, "support"):

@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from apps.core.exceptions import ApiError, Conflict
 
-from .constants import COMMISSION_PERCENT
+from .constants import commission_percent_for
 from .gateway import get_gateway
 from .models import (Incentive, IncentiveAward, LedgerKind, Payment, PaymentPurpose, Payout, PayoutStatus, PromoCode,
                      PromoRedemption, ProviderLedgerEntry, Wallet, WalletTransaction, WalletTxKind)
@@ -92,12 +92,14 @@ def provider_balance(provider) -> int:
 
 
 def commission_for(ride) -> int:
-    """Chicano's 15% of the fare, rounded half-up to the kobo. Never read from the database or settings."""
-    return commission_on(ride.gross_amount)
+    """Chicano's commission on the fare (cars 15%, bikes 10%, haulage 20%), rounded half-up to the kobo.
+    Never read from the database or settings."""
+    return commission_on(ride.gross_amount, ride.service)
 
 
-def commission_on(amount: int) -> int:
-    return int((Decimal(amount) * COMMISSION_PERCENT / 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+def commission_on(amount: int, service: str) -> int:
+    pct = commission_percent_for(service)
+    return int((Decimal(amount) * pct / 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 # --------------------------------------------------------------------------- ride settlement
@@ -143,7 +145,7 @@ def settle_completed_ride(ride) -> None:
         if ride.payment_method == "wallet" and payment.status == "succeeded":
             _journal_wallet_ride(ride)
     elif ride.payment_method == "transfer":
-        # Paid before the trip started (escrow). Now the provider's 85% is theirs.
+        # Paid before the trip started (escrow). Now the provider's share is theirs.
         from .psp import release_escrow_on_completion
         ride.payment_status = "paid"
         ride.save(update_fields=["commission_amount", "payment_status", "updated_at"])

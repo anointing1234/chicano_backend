@@ -85,8 +85,7 @@ class OtpRequestView(APIView):
                 expires_at=timezone.now() + timedelta(seconds=settings.OTP_TTL_SECONDS),
             )
         try:
-            services.send_sms(phone, f"Your Chicano Cruise code is {code}. "
-                                     f"It expires in {settings.OTP_TTL_SECONDS // 60} minutes.")
+            services.send_sms(phone, services.otp_message(code))
         except ApiError as exc:
             # If the SMS fails but the code is being returned, the app can still log in.
             if not (return_code and exc.error_code == "sms_failed"):
@@ -204,18 +203,7 @@ class MeView(APIView):
                                 "personal details. Trip and payment records are kept for legal reasons."),
                    responses={204: None, **errors(401, 409)})
     def delete(self, request):
-        # Local import avoids a circular import (rides imports accounts).
-        from apps.rides.models import ACTIVE_STATUSES, Ride
-        user = request.user
-        # Ride.customer is the User itself (combined users table), so filter on the user directly.
-        if Ride.objects.filter(customer=user, status__in=ACTIVE_STATUSES).exists():
-            raise ApiError("active_ride", "Finish or cancel your current ride first.", status_code=409)
-        user.first_name, user.last_name, user.email = "Deleted", "User", None
-        user.phone = f"deleted-{user.id.hex[:12]}"
-        user.is_active = False
-        user.photo = None
-        user.save()
-        user.devices.all().delete()
+        services.delete_account(request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -269,3 +257,24 @@ class StaffLoginView(APIView):
         user.last_login = timezone.now()
         user.save(update_fields=["last_login", "updated_at"])
         return Response({**services.tokens_for(user), "user": StaffUserSerializer(user).data})
+
+class AccountDeletionRequestView(APIView):
+    """Public "delete my account" form on the website (chicanocruise.com/delete-account/)."""
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_scope = "account_deletion"
+
+    @extend_schema(tags=["Auth"], summary="Ask to delete an account (website form, no login)",
+                   description=("**POST /api/v1/account-deletion/** · public. `{phone, name?, email?, reason?}`. Always answers 202 "
+                                "with the same message, whether or not the number has an account. Staff confirm with the owner "
+                                "(who gets an SMS) and delete it from Dashboard › Deletion requests."),
+                   responses={202: None, **errors(400, 429)})
+    def post(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        email = str(data.get("email") or "").strip()[:254]
+        if email and "@" not in email:
+            email = ""
+        services.request_deletion(str(data.get("phone") or ""), str(data.get("name") or "").strip(), email,
+                                  str(data.get("reason") or "").strip(), ip=request.META.get("REMOTE_ADDR"))
+        return Response({"message": "Thanks. If this number has a Chicano account, our team will call it to confirm, "
+                                    "then delete the account within 7 days."}, status=status.HTTP_202_ACCEPTED)

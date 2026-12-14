@@ -26,7 +26,7 @@ from django.utils import timezone
 
 from apps.core.exceptions import ApiError, Conflict
 
-from .constants import COMMISSION_PERCENT, NEGOTIATION_MAX_PERCENT, NEGOTIATION_MIN_PERCENT
+from .constants import COMMISSION_PERCENT_BY_SERVICE, NEGOTIATION_MAX_PERCENT, commission_percent_for, NEGOTIATION_MIN_PERCENT
 from .ledger import post_journal
 from .models import (BankAccountStatus, Escrow, EscrowStatus, InboundPayment, LedgerAccount, LedgerKind, Payment, Payout, PayoutStatus,
                      ProviderBankAccount, ProviderLedgerEntry, VirtualAccount, VirtualAccountPurpose, VirtualAccountStatus,
@@ -56,14 +56,16 @@ def debt_limit() -> int:
     return settings.PROVIDER_DEBT_LIMIT_AMOUNT
 
 
-def capabilities() -> dict:
+def capabilities(service: str | None = None) -> dict:
+    """`service` = the signed-in driver/rider's service, so `commission_percent` is their own rate."""
     on = paystack_enabled()
     return {
         "provider": "paystack" if on else None,
         "transfer": on,
         "negotiation": settings.NEGOTIATION_ENABLED,   # Name your price (apps/rides/negotiation.py)
         "wallet_funding": on,
-        "commission_percent": COMMISSION_PERCENT,
+        "commission_percent": commission_percent_for(service),
+        "commission_percent_by_service": dict(COMMISSION_PERCENT_BY_SERVICE),
         "negotiation_min_percent": NEGOTIATION_MIN_PERCENT,
         "negotiation_max_percent": NEGOTIATION_MAX_PERCENT,
         "provider_balance": True,
@@ -284,7 +286,7 @@ def _escrow_lines_on_funding(escrow: Escrow, fees: int) -> list:
     ride_id = str(escrow.ride_id)
     commission = min(_commission(escrow.ride), escrow.amount)
     lines = [(A.PSP_CLEARING, "", escrow.amount), (A.ESCROW, ride_id, -escrow.amount),
-             # Chicano's 15% is booked the moment the money arrives (rule R4)
+             # Chicano's commission is booked the moment the money arrives (rule R4)
              (A.ESCROW, ride_id, commission), (A.PLATFORM_REVENUE, ride_id, -commission)]
     if fees:
         lines += [(A.PSP_FEES, "", fees), (A.PSP_CLEARING, "", -fees)]   # Paystack's fee is Chicano's cost, never the driver's
@@ -293,11 +295,11 @@ def _escrow_lines_on_funding(escrow: Escrow, fees: int) -> list:
 
 def _commission(ride) -> int:
     from .services import commission_on
-    return commission_on(ride.gross_amount)
+    return commission_on(ride.gross_amount, ride.service)
 
 
 def release_escrow_on_completion(ride) -> None:
-    """Trip completed: the provider's 85% becomes theirs (the promo discount, if any, is paid by Chicano)."""
+    """Trip completed: the provider's share becomes theirs (the promo discount, if any, is paid by Chicano)."""
     escrow = Escrow.objects.select_for_update().filter(ride=ride, status=EscrowStatus.FUNDED).first()
     if not escrow:
         return

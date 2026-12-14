@@ -1,0 +1,48 @@
+{% extends "dashboard/base.html" %}
+{# "Delete my account" requests from the website. Staff call the number to confirm, then delete or reject. #}
+{% load dashboard_tags %}
+{% block title %}Deletion requests{% endblock %}
+{% block panel %}customer{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><h1>Deletion requests</h1><p>People who asked on the website (chicanocruise.com/delete-account/) to delete their account. The owner got an SMS about it. <strong>Call the number to confirm before deleting</strong>, and finish within 7 days. Deleting removes name, phone, email and photo; trip and payment records stay, as the law requires.</p></div>
+</div>
+<nav class="tabs" aria-label="Status">
+  {% for value, text in statuses %}<a class="tab{% if status == value %} active{% endif %}" href="?status={{ value }}">{{ text }} <span class="muted">{{ counts|get_item:value }}</span></a>{% endfor %}
+  <a class="tab{% if status == 'all' %} active{% endif %}" href="?status=all">All</a>
+</nav>
+<section class="card">
+  <form class="filters" method="get" role="search">
+    <input type="hidden" name="status" value="{{ status }}">
+    <div class="f grow"><label for="q">Search</label><div class="search-field">{% icon "search" 16 %}<input id="q" type="search" name="q" value="{{ f.q|default:'' }}" placeholder="Phone, name or email"></div></div>
+    <div class="filters-actions"><button class="btn btn-secondary" type="submit">{% icon "search" 16 %} Apply</button></div>
+  </form>
+  {% if page.object_list %}
+  <div class="table-wrap"><table class="table responsive">
+    <thead><tr><th>Asked</th><th>Phone</th><th>Name on form</th><th>Account</th><th>Reason</th><th>Status</th>{% if status == "pending" %}<th><span class="sr-only">Actions</span></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for r in page %}
+      <tr>
+        <td class="primary">{{ r.created_at|date:"j M, H:i" }}<div class="cell-sub">{{ r.created_at|ago }}</div></td>
+        <td class="mono"><a href="tel:{{ r.phone }}">{{ r.phone }}</a>{% if r.email %}<div class="cell-sub">{{ r.email }}</div>{% endif %}</td>
+        <td>{{ r.name|default:"—" }}</td>
+        <td>{% if r.user and r.user.is_active %}<a href="{% url 'dashboard:user_detail' r.user_id %}">{{ r.user.full_name|default:"Open account" }}</a>{% elif r.user %}<span class="muted">Already deleted</span>{% else %}<span class="muted">No account with this number</span>{% endif %}</td>
+        <td>{{ r.reason|default:"—"|truncatechars:120 }}</td>
+        <td>{% badge r.status r.get_status_display %}{% if r.handled_by %}<div class="cell-sub">{{ r.handled_by.full_name }} · {{ r.handled_at|date:"j M" }}{% if r.staff_note %} · {{ r.staff_note|truncatechars:60 }}{% endif %}</div>{% endif %}</td>
+        {% if status == "pending" %}<td class="actions">
+          {% url 'dashboard:deletion_delete' r.pk as del_url %}{% url 'dashboard:deletion_reject' r.pk as rej_url %}
+          {% if r.user and r.user.is_active %}<button class="btn btn-danger btn-sm" data-dialog="del-{{ r.pk }}">Delete account</button>{% endif %}
+          <button class="btn btn-ghost btn-sm" data-dialog="rej-{{ r.pk }}">Reject</button>
+          {% include "dashboard/partials/reason_dialog.html" with prefix="del-" id=r.pk action=del_url heading="Delete this account?" text="Only after you've called the owner and they confirmed. Their name, phone, email and photo are removed and they're signed out everywhere. This can't be undone." reason="optional" placeholder="e.g. Confirmed by phone with the owner" button="Delete account" danger=True %}
+          {% include "dashboard/partials/reason_dialog.html" with prefix="rej-" id=r.pk action=rej_url heading="Reject this request?" text="Nothing is deleted." placeholder="e.g. Owner says they didn't ask for this" button="Reject" %}
+        </td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% include "dashboard/partials/pager.html" %}
+  {% else %}
+    {% include "dashboard/partials/empty.html" with title="No requests" text="Requests from the website's Delete account page appear here." icon="people" clear_url="?" %}
+  {% endif %}
+</section>
+{% endblock %}

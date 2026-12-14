@@ -27,7 +27,8 @@ import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+# Off Render, backend/.env wins over old values left in the terminal or in Windows.
+load_dotenv(BASE_DIR / ".env", override=not os.environ.get("RENDER"))
 
 def env_bool(name: str, default: bool = False) -> bool:
     """Read a boolean environment variable ("1", "true", "yes" count as True)."""
@@ -58,8 +59,6 @@ if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
 CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(CSRF_TRUSTED_ORIGINS))   # no duplicates
 # Render terminates HTTPS at its proxy; tell Django to trust that header
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-
-#rekdjajflajfljalkjakljlajlkjakljaklj
 
 INSTALLED_APPS = [
     # Django
@@ -125,12 +124,18 @@ TEMPLATES = [
 # PostgreSQL is the production database. DATABASE_URL format:
 #   postgres://USER:PASSWORD@HOST:5432/DBNAME
 # (For a quick throwaway run you may set DATABASE_URL=sqlite:///db.sqlite3.)
-DATABASES = {
-    "default": dj_database_url.config(
-        default=os.environ.get("DATABASE_URL", "postgres://chicano:chicano@localhost:5432/chicano"),
-        conn_max_age=60,
+DATABASE_URL = os.environ.get("DATABASE_URL", "postgres://chicano:chicano@localhost:5432/chicano").strip()
+if DATABASE_URL.count("://") != 1:
+    # The value is deliberately not printed: it contains the password.
+    raise ImproperlyConfigured(
+        "DATABASE_URL must be exactly one address. Check backend/.env (or Render's Environment tab) "
+        "for two addresses joined on one line."
     )
-}
+DATABASES = {"default": dj_database_url.parse(DATABASE_URL, conn_max_age=60)}
+if DATABASES["default"]["ENGINE"].endswith("postgresql"):
+    # Give up after 10 s with a clear error instead of hanging forever when the database can't be reached.
+    DATABASES["default"].setdefault("OPTIONS", {}).setdefault(
+        "connect_timeout", int(os.environ.get("DATABASE_CONNECT_TIMEOUT", "10")))
 
 AUTH_USER_MODEL = "accounts.User"
 LOGIN_URL = "dashboard:login"            # staff dashboard sign-in (mobile apps use OTP + JWT instead)
@@ -220,6 +225,7 @@ REST_FRAMEWORK = {
         "calls": "12/min",
         "negotiation": "20/min",
         "trip_messages": "30/min",
+        "account_deletion": "5/hour",   # website "delete my account" form, per IP
     },
     # Behind a proxy (Render: 1) rate limits must use the real client IP, not a spoofable
     # X-Forwarded-For header, or the 5-per-minute OTP limit can be bypassed.

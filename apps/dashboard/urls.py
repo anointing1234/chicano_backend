@@ -4,7 +4,7 @@ CSRF token that redirects back (POST → redirect → GET). Every view checks th
 """
 from django.urls import path
 
-from .views import admin, auth, calls, chat, monitoring, dashboards, growth, payments, payouts, providers, support, trips, users
+from .views import admin, auth, calls, chat, deletions, monitoring, dashboards, growth, payments, payouts, providers, support, trips, users
 
 app_name = "dashboard"
 
@@ -78,6 +78,9 @@ urlpatterns = [
     path("users/", users.user_list, name="users"),
     path("users/bulk/", users.user_bulk, name="user_bulk"),                                          # message | export | suspend
     path("users/<uuid:pk>/", users.user_detail, name="user_detail"),
+    path("deletion-requests/", deletions.deletion_requests, name="deletion_requests"),                 # "delete my account" from the website
+    path("deletion-requests/<uuid:pk>/delete/", deletions.deletion_delete, name="deletion_delete"),
+    path("deletion-requests/<uuid:pk>/reject/", deletions.deletion_reject, name="deletion_reject"),
     path("users/<uuid:pk>/<str:action>/", users.user_set_status, name="user_status"),              # suspend|ban|reinstate
     path("settings/", admin.settings_home, name="settings"),
     path("settings/fares/new/", admin.fare_edit, name="fare_new"),

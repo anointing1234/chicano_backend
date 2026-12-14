@@ -216,11 +216,13 @@ class IncentivesView(APIView):
 class CapabilitiesView(APIView):
     @extend_schema(tags=["Wallet & payments"], summary="Payment features switched on",
                    description=("**GET /api/v1/payments/capabilities/** · Bearer (any signed-in user). The apps read this after sign-in "
-                                "and show only the features that are on. `commission_percent` is always 15."),
+                                "and show only the features that are on. `commission_percent` is the signed-in driver's/rider's rate "
+                                "(cars 15, bikes 10, haulage 20); `commission_percent_by_service` lists all three."),
                    responses={200: CapabilitiesSerializer, **errors(401)})
     def get(self, request):
         from .psp import capabilities
-        return Response(capabilities())
+        profile = getattr(request.user, "provider_profile", None)
+        return Response(capabilities(profile.service if profile else None))
 
 
 class BanksView(APIView):

@@ -337,7 +337,7 @@ class ProviderTripSerializer(serializers.ModelSerializer):
 
     def get_provider_amount(self, obj) -> int:
         from apps.payments.services import commission_on
-        return obj.total_amount - commission_on(obj.total_amount)
+        return obj.total_amount - commission_on(obj.total_amount, obj.service)
 
     def get_helmet_required(self, obj) -> bool:
         return False
