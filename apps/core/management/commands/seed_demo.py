@@ -36,6 +36,7 @@ Online demo providers only receive offers while their GPS is fresh (< 2 min). Ru
 `python manage.py dispatch_worker --keep-demo-fresh` in another terminal to keep them
 "online" without a phone.
 """
+import zlib
 from datetime import timedelta
 from decimal import Decimal
 
@@ -205,9 +206,11 @@ class Command(BaseCommand):
             vehicle.ride_types.set([types[c] for c in codes])
             # Placeholder document files (paths only) so the review queue has something to show.
             for doc_type in REQUIRED_DOCUMENTS[service]:
+                is_nin = doc_type == "national_id"
                 ProviderDocument.objects.update_or_create(provider=profile, doc_type=doc_type, defaults=dict(
-                    file=f"demo/{doc_type}.jpg", number=f"DEMO-{plate}-{doc_type[:3].upper()}",
-                    expires_at=(now + timedelta(days=365)).date(),
+                    file=f"demo/{doc_type}.jpg",
+                    number=f"{zlib.crc32(plate.encode()) * 7 % 10**11:011d}" if is_nin else f"DEMO-{plate}-{doc_type[:3].upper()}",
+                    expires_at=None if is_nin else (now + timedelta(days=365)).date(),
                     status=DocumentStatus.APPROVED if approved else DocumentStatus.PENDING))
         self.stdout.write("  drivers: Emeka + Chinedu (online), Kelechi (review) · riders: Musa (online), Sani (review)")
 

@@ -3,7 +3,7 @@ from rest_framework import serializers
 from apps.accounts.serializers import UserSerializer
 from apps.core.models import Service
 
-from .models import ProviderDocument, ProviderProfile, Vehicle
+from .models import DocumentType, ProviderDocument, ProviderProfile, Vehicle
 
 
 from apps.pricing.models import RideType  # noqa: E402
@@ -92,6 +92,16 @@ class DocumentSerializer(serializers.ModelSerializer):
         from apps.core.storage import validate_upload_size
 
         return validate_upload_size(value)
+
+    def validate(self, attrs):
+        """NIN: the 11-digit number is required (spaces and dashes are removed); staff check it against the photo."""
+        if attrs.get("doc_type") == DocumentType.NATIONAL_ID:
+            nin = "".join(ch for ch in str(attrs.get("number") or "") if ch.isdigit())
+            if len(nin) != 11:
+                raise serializers.ValidationError({"number": "Enter your 11-digit NIN, exactly as it appears on your NIN slip or card."})
+            attrs["number"] = nin
+            attrs["expires_at"] = None   # a NIN doesn't expire
+        return attrs
 
 
 class OnboardingStepSerializer(serializers.Serializer):

@@ -143,7 +143,7 @@ def test_staff_approves_driver(demo, client_for, user_by_phone, staff_by_email):
 
     # Review queue has his documents; approve them all.
     docs = compliance.get(f"/api/v1/staff/documents/?provider={kelechi.id}").json()["results"]
-    assert len(docs) == 3
+    assert len(docs) == 4   # licence, NIN, insurance, registration
     for d in docs:
         assert compliance.post(f"/api/v1/staff/documents/{d['id']}/approve/").status_code == 200
 

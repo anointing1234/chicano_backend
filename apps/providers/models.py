@@ -120,13 +120,17 @@ class DocumentType(models.TextChoices):
 
 
 # Documents a provider must have APPROVED before their account can be approved.
+# Every driver and rider also gives their NIN (National Identification Number): an 11-digit number plus a photo of
+# the NIN slip or card. Staff check it by hand in Dashboard › Documents before approving.
 REQUIRED_DOCUMENTS = {
-    Service.CAR: [DocumentType.DRIVERS_LICENCE, DocumentType.INSURANCE, DocumentType.VEHICLE_REGISTRATION],
-    Service.BIKE: [DocumentType.RIDERS_LICENCE, DocumentType.INSURANCE, DocumentType.VEHICLE_REGISTRATION],
+    Service.CAR: [DocumentType.DRIVERS_LICENCE, DocumentType.NATIONAL_ID, DocumentType.INSURANCE, DocumentType.VEHICLE_REGISTRATION],
+    Service.BIKE: [DocumentType.RIDERS_LICENCE, DocumentType.NATIONAL_ID, DocumentType.INSURANCE, DocumentType.VEHICLE_REGISTRATION],
     # Haulage: commercial (class E/F/G) licence, goods-in-transit or vehicle insurance, registration and road worthiness.
-    Service.HAUL: [DocumentType.DRIVERS_LICENCE, DocumentType.INSURANCE, DocumentType.VEHICLE_REGISTRATION,
+    Service.HAUL: [DocumentType.DRIVERS_LICENCE, DocumentType.NATIONAL_ID, DocumentType.INSURANCE, DocumentType.VEHICLE_REGISTRATION,
                    DocumentType.ROADWORTHINESS],
 }
+# Documents with no expiry date printed on them.
+NO_EXPIRY_DOCUMENTS = {DocumentType.NATIONAL_ID, DocumentType.PROFILE_PHOTO}
 
 
 class DocumentStatus(models.TextChoices):

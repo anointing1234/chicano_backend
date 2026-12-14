@@ -65,8 +65,13 @@
     {% if doc.status == "pending" and can.providers_approve %}
       <form id="approve-form" method="post" action="{% url 'dashboard:document_action' doc.pk 'approve' %}">{% csrf_token %}
         <input type="hidden" name="next" value="{% if next_doc %}{% url 'dashboard:document_review' next_doc.pk %}{% else %}{% url 'dashboard:documents' %}{% endif %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">
+        {% if is_nin %}
+        <div class="field" style="margin:0"><label>NIN</label><div class="mono-input" style="display:flex;align-items:center;font-size:18px;letter-spacing:.08em">{{ doc.number|default:"—" }}</div>
+          <span class="help">Approve only if this number and the name match the slip or card in the photo.</span></div>
+        {% else %}
         <div class="field" style="margin:0"><label for="expires-at">Expiry date</label>
           <input id="expires-at" class="mono-input" type="text" name="expires_at" inputmode="numeric" placeholder="DD / MM / YYYY" value="{{ doc.expires_at|date:'d/m/Y' }}"{% if not doc.expires_at %} autofocus{% endif %}></div>
+        {% endif %}
       </form>
       <form id="reject-form" method="post" action="{% url 'dashboard:document_action' doc.pk 'reject' %}">{% csrf_token %}
         <input type="hidden" name="next" value="{% if next_doc %}{% url 'dashboard:document_review' next_doc.pk %}{% else %}{% url 'dashboard:documents' %}{% endif %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">

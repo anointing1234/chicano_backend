@@ -214,11 +214,20 @@ def _review_board(request, doc):
         vehicle = p.vehicles.filter(is_active=True).first()
         reupload = p.documents.filter(doc_type=doc.doc_type).exclude(pk=doc.pk).filter(status__in=[DocumentStatus.EXPIRED, DocumentStatus.REJECTED]).first()
         today = timezone.localdate()
-        checks = [("ok", "Name on profile", (p.user.full_name or "—").upper()),
-                  ("ok" if doc.number else "warn", "Document number", doc.number or "Not entered by the uploader")]
+        is_nin = doc.doc_type == DocumentType.NATIONAL_ID
+        checks = [("ok", "Name on profile", (p.user.full_name or "—").upper())]
+        if is_nin:
+            nin_ok = len(doc.number or "") == 11 and (doc.number or "").isdigit()
+            checks.append(("warn" if nin_ok else "bad", f"NIN typed by the {'rider' if p.service == 'bike' else 'driver'}: {doc.number or 'none'}",
+                           "Check it matches the number and name on the slip or card in the photo"
+                           if nin_ok else "Not a valid 11-digit NIN. Reject and ask them to upload again."))
+        else:
+            checks.append(("ok" if doc.number else "warn", "Document number", doc.number or "Not entered by the uploader"))
         if vehicle and doc.doc_type in (DocumentType.INSURANCE, DocumentType.VEHICLE_REGISTRATION):
             checks.append(("ok", "Plate on vehicle", vehicle.plate_number))
-        if not doc.expires_at:
+        if is_nin:
+            pass   # a NIN doesn't expire
+        elif not doc.expires_at:
             checks.append(("warn", "Expiry date missing", "Enter it from the image before approving"))
         elif doc.expires_at < today:
             checks.append(("bad", "Expired", f"Expired {doc.expires_at:%d %b %Y}. Reject and ask for a new one."))
@@ -226,7 +235,9 @@ def _review_board(request, doc):
             checks.append(("ok", "Valid until", doc.expires_at.strftime("%d %b %Y")))
         ctx.update(p=p, next_doc=nxt, is_pdf=ctype == "application/pdf", is_image=ctype.startswith("image/"), file_missing=missing,
                    size=size, vehicle=vehicle, reupload=reupload, checks=checks,
-                   reasons=["Blurry photo", "Expired", "Name mismatch", "Wrong document", "Cropped"])
+                   is_nin=is_nin,
+                   reasons=(["NIN doesn't match the photo", "Blurry photo", "Name mismatch", "Wrong document", "Cropped"] if is_nin
+                            else ["Blurry photo", "Expired", "Name mismatch", "Wrong document", "Cropped"]))
     return render(request, "dashboard/documents/review.html", ctx)
 
 
