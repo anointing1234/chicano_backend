@@ -107,6 +107,11 @@ def trip_list(request):
 
 
 EVENT_STYLE = {   # RideEvent.event -> (title, timeline colour)
+    "negotiation_opened": ("Name your price: customer offered", "c-orange"), "negotiation_countered": ("{who} countered", "c-grey"),
+    "negotiation_accepted": ("{who} accepted the customer's price", "c-blue"), "negotiation_agreed": ("Price agreed", "c-green"),
+    "negotiation_raised": ("Customer raised the offer", "c-orange"), "negotiation_expired": ("Nobody agreed a price", "c-red"),
+    "negotiation_lapsed": ("Agreed, but the transfer never came", "c-red"),
+    "chat_blocked": ("Chat message blocked", "c-red"), "chat_flagged": ("Chat flagged for review", "c-red"),
     "call_started": ("In-app call placed", "c-grey"), "call_answered": ("Call answered", "c-blue"),
     "call_ended": ("Call ended", "c-grey"), "call_missed": ("Missed call", "c-orange"),
     "call_declined": ("Call declined", "c-grey"), "call_cancelled": ("Call cancelled before answer", "c-grey"),
@@ -142,6 +147,10 @@ def _timeline(ride) -> list[dict]:
                 plate = prov.vehicles.filter(is_active=True).values_list("plate_number", flat=True).first() or ""
                 km = f" · {float(d['km']):.1f} km away" if d.get("km") else ""
                 sub = f"{prov.user.first_name} {prov.user.last_name[:1]}.{f' · {plate}' if plate else ''}{km}"
+        elif e.event.startswith("negotiation_") and (d.get("amount") or d.get("offer_amount")):
+            sub = f"₦{int(d.get('amount') or d.get('offer_amount')) / 100:,.0f}" + (f" · fixed fare ₦{int(d['fixed_amount']) / 100:,.0f}" if d.get("fixed_amount") else "")
+        elif e.event == "chat_blocked":
+            sub = f"{'Customer' if d.get('role') == 'customer' else who}: {str(d.get('reason', '')).replace('_', ' ')}"
         elif e.event.startswith("call_"):
             caller = "Customer" if d.get("caller_role") == "customer" else who
             sub = f"{caller} called" + (f" · {int(d['duration_s']) // 60}:{int(d['duration_s']) % 60:02d} talk time" if d.get("duration_s") else "")
@@ -186,6 +195,10 @@ def trip_detail(request, pk):
         "payments": ride.payments.order_by("-created_at"),
         "tickets": ride.tickets.order_by("-created_at"),
         "calls": ride.calls.select_related("caller", "callee").order_by("-created_at"),
+        "negotiation": getattr(ride, "negotiation", None) if ride.pricing_mode == "negotiated" else None,
+        "neg_answers": (ride.negotiation.offers.select_related("provider__user").order_by("created_at")
+                        if ride.pricing_mode == "negotiated" and hasattr(ride, "negotiation") else []),
+        "chat": ride.messages.select_related("sender").order_by("created_at"),
         "refundable": refundable,
         "can_refund_now": ride.status in (RideStatus.COMPLETED, RideStatus.CANCELLED) and refundable > 0,
         "can_cancel_now": ride.status in (RideStatus.SCHEDULED, RideStatus.SEARCHING, RideStatus.ACCEPTED, RideStatus.ARRIVED),

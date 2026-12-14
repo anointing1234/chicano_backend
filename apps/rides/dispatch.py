@@ -29,7 +29,7 @@ from django.utils import timezone
 from apps.core.geo import eta_seconds, haversine_km
 from apps.providers.models import ProviderProfile, ProviderStatus
 
-from .models import PROVIDER_BUSY_STATUSES, OfferStatus, Ride, RideEvent, RideOffer, RideStatus
+from .models import OfferStatus, Ride, RideEvent, RideOffer, RideStatus, tied_up_provider_ids
 
 log = logging.getLogger(__name__)
 
@@ -40,8 +40,8 @@ def find_candidates(ride: Ride, limit: int = 10, radius_km: float | None = None)
     radius = radius_km or (settings.DISPATCH_RADIUS_KM_HAUL if ride.service == "haul" else settings.DISPATCH_RADIUS_KM)
     fresh_after = timezone.now() - timedelta(seconds=settings.PROVIDER_LOCATION_FRESH_SECONDS)
     already_offered = RideOffer.objects.filter(ride=ride).values_list("provider_id", flat=True)
-    busy = Ride.objects.filter(status__in=PROVIDER_BUSY_STATUSES, provider__isnull=False).values_list("provider_id", flat=True)
-    pending_offers = RideOffer.objects.filter(status=OfferStatus.SENT).values_list("provider_id", flat=True)
+    busy = tied_up_provider_ids()
+    pending_offers = RideOffer.objects.filter(status__in=[OfferStatus.SENT, OfferStatus.COUNTERED]).values_list("provider_id", flat=True)
 
     qs = (ProviderProfile.objects
           .filter(service=ride.service, status=ProviderStatus.APPROVED, is_online=True, last_location_at__gte=fresh_after,
@@ -174,6 +174,8 @@ def give_up_old_searches() -> int:
 def tick() -> None:
     """One dispatch cycle. Safe to call often and from several places."""
     expire_stale_offers()
+    from .negotiation import tick as negotiation_tick
+    negotiation_tick()                 # Name your price: expire answers/requests, ask more drivers
     start_due_scheduled_rides()
     retry_waiting_rides()
     give_up_old_searches()

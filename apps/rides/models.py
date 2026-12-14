@@ -28,6 +28,7 @@ from .delivery import PackageKind, PackageSize
 
 class RideStatus(models.TextChoices):
     AWAITING_PAYMENT = "awaiting_payment", "Waiting for the bank transfer"
+    NEGOTIATING = "negotiating", "Name your price: waiting for drivers/riders"
     SCHEDULED = "scheduled", "Scheduled"
     SEARCHING = "searching", "Finding a driver/rider"
     ACCEPTED = "accepted", "Driver/rider on the way"
@@ -39,7 +40,7 @@ class RideStatus(models.TextChoices):
 
 
 # Rides that block the customer from booking again and the provider from taking offers.
-ACTIVE_STATUSES = [RideStatus.AWAITING_PAYMENT, RideStatus.SEARCHING, RideStatus.ACCEPTED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS]
+ACTIVE_STATUSES = [RideStatus.NEGOTIATING, RideStatus.AWAITING_PAYMENT, RideStatus.SEARCHING, RideStatus.ACCEPTED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS]
 PROVIDER_BUSY_STATUSES = [RideStatus.ACCEPTED, RideStatus.ARRIVED, RideStatus.IN_PROGRESS]
 
 
@@ -101,7 +102,10 @@ class Ride(BaseModel):
     cancellation_fee_amount = models.PositiveIntegerField(default=0)
     refunded_amount = models.PositiveIntegerField(default=0)
     payment_method = models.CharField(max_length=10, choices=PaymentMethodKind.choices, default=PaymentMethodKind.CASH)
-    pricing_mode = models.CharField(max_length=10, default="fixed", help_text="fixed | negotiated (Name your price: later phase).")
+    pricing_mode = models.CharField(max_length=10, default="fixed", help_text="fixed | negotiated (Name your price).")
+    agreed_amount = models.PositiveIntegerField(null=True, blank=True, help_text="Name your price: the price both sides agreed (kobo). Locked.")
+    identity_revealed_at = models.DateTimeField(null=True, blank=True,
+                                                help_text="Name your price: when the customer and driver could first see each other.")
     card = models.ForeignKey("payments.PaymentMethod", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     payment_status = models.CharField(max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.PENDING)
     cash_collected_at = models.DateTimeField(null=True, blank=True)
@@ -173,6 +177,8 @@ class OfferStatus(models.TextChoices):
     DECLINED = "declined", "Declined"
     EXPIRED = "expired", "Expired (no answer)"
     WITHDRAWN = "withdrawn", "Withdrawn (ride cancelled/reassigned)"
+    COUNTERED = "countered", "Countered (Name your price: waiting for the customer)"
+    REJECTED = "rejected", "Not chosen (Name your price: the customer agreed with someone else)"
 
 
 class RideOffer(BaseModel):
@@ -212,3 +218,82 @@ class Rating(BaseModel):
 
     class Meta(BaseModel.Meta):
         constraints = [models.UniqueConstraint(fields=["ride", "direction"], name="one_rating_per_direction")]
+
+
+def tied_up_provider_ids():
+    """Drivers/riders who can't take another request: on a trip, or holding a Name-your-price deal waiting for the transfer."""
+    from django.db.models import Q
+    return (Ride.objects.filter(provider__isnull=False)
+            .filter(Q(status__in=PROVIDER_BUSY_STATUSES) | Q(status=RideStatus.AWAITING_PAYMENT, pricing_mode="negotiated"))
+            .values_list("provider_id", flat=True))
+
+
+# --------------------------------------------------------------------------- Name your price (open negotiation)
+class NegotiationStatus(models.TextChoices):
+    OPEN = "open", "Open"
+    AGREED = "agreed", "Agreed"
+    EXPIRED = "expired", "Expired (nobody agreed)"
+    CANCELLED = "cancelled", "Cancelled by the customer"
+
+
+class Negotiation(BaseModel):
+    """
+    One Name-your-price request: the customer offers a price within 70%–130% of the fixed fare; nearby drivers/riders
+    accept it (deal at once) or counter; the customer agrees one counter. Nobody sees who the other is until then.
+    """
+    ride = models.OneToOneField(Ride, on_delete=models.CASCADE, related_name="negotiation")
+    fixed_amount = models.PositiveIntegerField(help_text="The upfront fare the customer could have taken (kobo).")
+    customer_offer_amount = models.PositiveIntegerField()
+    first_offer_amount = models.PositiveIntegerField(help_text="The customer's first offer (later raises are rounds).")
+    min_amount = models.PositiveIntegerField()
+    max_amount = models.PositiveIntegerField()
+    status = models.CharField(max_length=10, choices=NegotiationStatus.choices, default=NegotiationStatus.OPEN, db_index=True)
+    rounds_used = models.PositiveSmallIntegerField(default=1)
+    expires_at = models.DateTimeField()
+    agreed_offer = models.ForeignKey("NegotiationOffer", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    agreed_amount = models.PositiveIntegerField(null=True, blank=True)
+    agreed_at = models.DateTimeField(null=True, blank=True)
+    providers_asked = models.PositiveIntegerField(default=0)
+
+
+class NegotiationOfferStatus(models.TextChoices):
+    OPEN = "open", "Waiting for the customer"
+    AGREED = "agreed", "Agreed"
+    REJECTED = "rejected", "Not chosen"
+    EXPIRED = "expired", "Expired"
+
+
+class NegotiationOffer(BaseModel):
+    """A driver's/rider's answer: accept the customer's price, or counter with their own (inside the allowed range)."""
+    negotiation = models.ForeignKey(Negotiation, on_delete=models.CASCADE, related_name="offers")
+    ride_offer = models.OneToOneField(RideOffer, on_delete=models.CASCADE, related_name="negotiation_answer")
+    provider = models.ForeignKey("providers.ProviderProfile", on_delete=models.CASCADE, related_name="negotiation_offers")
+    kind = models.CharField(max_length=7, choices=[("accept", "Accepted the customer's price"), ("counter", "Counter offer")])
+    amount = models.PositiveIntegerField()
+    status = models.CharField(max_length=8, choices=NegotiationOfferStatus.choices, default=NegotiationOfferStatus.OPEN, db_index=True)
+    expires_at = models.DateTimeField()
+
+    class Meta(BaseModel.Meta):
+        ordering = ["amount", "created_at"]
+
+
+# --------------------------------------------------------------------------- in-app chat
+class TripMessage(BaseModel):
+    """
+    Chat between the customer and their driver/rider on one trip (alongside in-app calls).
+    Phone numbers, account numbers, emails and "move off the app" words are blocked: the message is kept (for the
+    safety team) but never delivered, and the sender is told why.
+    """
+    ride = models.ForeignKey(Ride, on_delete=models.CASCADE, related_name="messages")
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    sender_role = models.CharField(max_length=8, help_text="customer | provider | system")
+    body = models.TextField(max_length=600)
+    client_id = models.CharField(max_length=64, blank=True)
+    blocked = models.BooleanField(default=False, db_index=True)
+    block_reason = models.CharField(max_length=40, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(BaseModel.Meta):
+        ordering = ["created_at"]
+        constraints = [models.UniqueConstraint(fields=["ride", "sender", "client_id"], condition=~models.Q(client_id=""),
+                                               name="tripmessage_unique_client_id")]

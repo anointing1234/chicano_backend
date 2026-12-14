@@ -1,0 +1,52 @@
+{% extends "dashboard/base.html" %}
+{# Name your price: every negotiation, live ones first. #}
+{% load dashboard_tags %}
+{% block title %}Negotiations{% endblock %}
+{% block panel %}customer{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><h1>Negotiations</h1><p>Name your price: customers offer 70–130% of the fixed fare; nearby drivers and riders accept or counter. Names stay hidden until a price is agreed.</p></div>
+  <div class="page-actions">{% include "dashboard/partials/service_switch.html" %}</div>
+</div>
+<div class="stats">
+  {% include "dashboard/partials/stat.html" with title="Requests · last 7 days" icon="tag" value=stats.total|num desc="Name your price bookings" %}
+  {% include "dashboard/partials/stat.html" with title="Agreed" icon="check" value=stats.agree_rate desc=stats.agree_desc %}
+  {% include "dashboard/partials/stat.html" with title="Agreed price vs. fixed" icon="percent" value=stats.vs_fixed desc=stats.vs_fixed_desc %}
+  {% include "dashboard/partials/stat.html" with title="Time to agree" icon="clock" value=stats.time desc="average, from request to deal" %}
+</div>
+<section class="card">
+  <div class="card-head"><div><h2>Open now</h2><p>Live · updates every 5 seconds</p></div></div>
+  <div data-poll="{% url 'dashboard:negotiations' %}" data-every="5000">{% include "dashboard/monitoring/negotiations_live.html" %}</div>
+</section>
+<section class="card">
+  <form class="filters" method="get" data-autosubmit role="search">
+    <div class="f grow"><label for="q">Search</label><div class="search-field">{% icon "search" 16 %}<input id="q" type="search" name="q" value="{{ f.q|default:'' }}" placeholder="Customer, driver, phone or trip ID"></div></div>
+    <div class="f"><label for="status">Outcome</label><select id="status" name="status"><option value="">Any</option>
+      {% for v, l in statuses %}<option value="{{ v }}"{% if f.status == v %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="filters-actions"><button class="btn btn-secondary" type="submit">{% icon "search" 16 %} Apply</button>
+      {% filters_active "q" "status" as filtered %}{% if filtered %}<a class="btn btn-ghost" href="?">Clear</a>{% endif %}</div>
+  </form>
+  {% if page.object_list %}
+  <div class="table-wrap"><table class="table responsive">
+    <thead><tr><th>When</th><th>Trip</th><th>Customer</th><th class="right">Fixed</th><th class="right">Offer</th><th class="right">Agreed</th><th>Answers</th><th>Outcome</th></tr></thead>
+    <tbody>
+    {% for n in page %}
+      <tr class="clickable" data-href="{% url 'dashboard:trip_detail' n.ride_id %}">
+        <td class="primary">{{ n.created_at|date:"j M, H:i" }}<div class="cell-sub">{{ n.created_at|ago }}</div></td>
+        <td>{% service_tag n.ride.service %} <a href="{% url 'dashboard:trip_detail' n.ride_id %}">{{ n.ride|trip_ref }}</a><div class="cell-sub">{{ n.ride.get_payment_method_display }}</div></td>
+        <td>{{ n.ride.customer.full_name }}<div class="cell-sub">{% if n.ride.provider %}→ {{ n.ride.provider.user.full_name }}{% else %}no driver{% endif %}</div></td>
+        <td class="right mono">{{ n.fixed_amount|naira }}</td>
+        <td class="right mono">{{ n.customer_offer_amount|naira }}{% if n.rounds_used > 1 %}<div class="cell-sub">first {{ n.first_offer_amount|naira }}</div>{% endif %}</td>
+        <td class="right mono">{% if n.agreed_amount %}<strong>{{ n.agreed_amount|naira }}</strong>{% if n.agreed_offer %}<div class="cell-sub">{{ n.agreed_offer.get_kind_display|lower }}</div>{% endif %}{% else %}—{% endif %}</td>
+        <td>{{ n.answers }} of {{ n.providers_asked }}</td>
+        <td>{% badge n.status n.get_status_display %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% include "dashboard/partials/pager.html" %}
+  {% else %}
+    {% include "dashboard/partials/empty.html" with title="No negotiations yet" text="Name your price bookings from all three customer apps appear here." icon="tag" clear_url="?" %}
+  {% endif %}
+</section>
+{% endblock %}

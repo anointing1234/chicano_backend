@@ -1331,3 +1331,32 @@ a.list-row:hover { color: inherit; background: var(--surface-2); }
 .call-ic.warn { background: var(--amber-tint); color: var(--amber-text); }
 .call-main { display: flex; flex-direction: column; min-width: 0; }
 .call-list audio.rec { width: 100%; }
+
+/* ================================================================ negotiations + trip chats */
+.neg-live { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.neg-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: var(--r-md); border: 1.5px solid var(--orange); background: var(--orange-soft); color: var(--text); text-decoration: none; animation: wc-in .3s var(--ease); }
+.neg-card:hover { box-shadow: var(--shadow-md); }
+.neg-top { display: flex; align-items: center; gap: 8px; }
+.neg-top .mono { white-space: nowrap; }
+.neg-timer { margin-left: auto; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; font: 600 12px var(--font-mono); color: var(--orange-text); }
+.neg-amounts { display: flex; gap: 18px; }
+.neg-amounts .lbl { display: block; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 700; }
+.neg-amounts strong { font: 800 22px var(--font-display); }
+.neg-foot { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.neg-none { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.neg-answers { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.neg-answers li { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 10px; align-items: center; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); font-size: 13.5px; }
+.neg-answers li .muted { grid-column: 1; }
+.neg-answers li strong { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
+.neg-answers li .badge { grid-row: 1 / span 2; grid-column: 3; }
+.neg-answers li.win { background: var(--good-bg); }
+.row-blocked td { background: #FFF5F4; }
+.chat-body { max-width: 520px; white-space: normal; overflow-wrap: anywhere; }
+.trip-chat { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; padding: 4px 2px; }
+.tc { max-width: 85%; }
+.tc.cust { align-self: flex-start; }
+.tc.prov { align-self: flex-end; text-align: right; }
+.tc-b { display: inline-block; padding: 8px 12px; border-radius: 14px; background: var(--surface-3); font-size: 13.5px; text-align: left; overflow-wrap: anywhere; }
+.tc.prov .tc-b { background: var(--ink); color: #fff; }
+.tc.blocked .tc-b { background: var(--bad-bg); color: var(--bad); text-decoration: line-through; text-decoration-thickness: 1px; }
+.tc-m { font-size: 11.5px; color: var(--faint); margin-top: 2px; }

@@ -1,0 +1,45 @@
+{% extends "dashboard/base.html" %}
+{# Every in-app chat message between customers and drivers/riders; blocked ones highlighted. #}
+{% load dashboard_tags %}
+{% block title %}Trip chats{% endblock %}
+{% block panel %}customer{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div><h1>Trip chats</h1><p>In-app messages between customers and drivers, riders and haulage drivers. Phone numbers, account numbers, emails, links and off-app deals are blocked and never delivered; they show here in red.</p></div>
+  <div class="page-actions">{% include "dashboard/partials/service_switch.html" %}</div>
+</div>
+<div class="stats">
+  {% include "dashboard/partials/stat.html" with title="Messages · last 7 days" icon="message" value=stats.total|num desc=stats.trips|stringformat:"s"|add:" trips" %}
+  {% include "dashboard/partials/stat.html" with title="Blocked" icon="ban" value=stats.blocked|num desc="contact details or off-app deals" alert=stats.blocked href="?blocked=yes" %}
+  {% include "dashboard/partials/stat.html" with title="Trips flagged" icon="alert" value=stats.flagged|num desc="3+ blocked messages: review them" alarm=stats.flagged href="?flagged=yes" %}
+</div>
+<section class="card">
+  <form class="filters" method="get" data-autosubmit role="search">
+    <div class="f grow"><label for="q">Search</label><div class="search-field">{% icon "search" 16 %}<input id="q" type="search" name="q" value="{{ f.q|default:'' }}" placeholder="Name, phone, trip ID or words"></div></div>
+    <div class="f"><label for="blocked">Messages</label><select id="blocked" name="blocked"><option value="">All</option>
+      <option value="yes"{% if f.blocked == "yes" %} selected{% endif %}>Blocked only</option><option value="no"{% if f.blocked == "no" %} selected{% endif %}>Delivered only</option></select></div>
+    <div class="f"><label for="flagged">Trips</label><select id="flagged" name="flagged"><option value="">All</option>
+      <option value="yes"{% if f.flagged == "yes" %} selected{% endif %}>Flagged only</option></select></div>
+    <div class="filters-actions"><button class="btn btn-secondary" type="submit">{% icon "search" 16 %} Apply</button>
+      {% filters_active "q" "blocked" "flagged" as filtered %}{% if filtered %}<a class="btn btn-ghost" href="?">Clear</a>{% endif %}</div>
+  </form>
+  {% if page.object_list %}
+  <div class="table-wrap"><table class="table responsive chat-table">
+    <thead><tr><th>When</th><th>Trip</th><th>From</th><th>Message</th></tr></thead>
+    <tbody>
+    {% for m in page %}
+      <tr class="{% if m.blocked %}row-blocked{% endif %}">
+        <td class="primary">{{ m.created_at|date:"j M, H:i" }}<div class="cell-sub">{{ m.created_at|ago }}</div></td>
+        <td>{% service_tag m.ride.service %} <a href="{% url 'dashboard:trip_detail' m.ride_id %}#chat-h">{{ m.ride|trip_ref }}</a></td>
+        <td>{% if m.sender %}{{ m.sender.full_name }}{% else %}System{% endif %}<div class="cell-sub">{% if m.sender_role == "customer" %}customer{% elif m.ride.service == "bike" %}rider{% else %}driver{% endif %}</div></td>
+        <td class="chat-body">{% if m.blocked %}<span class="badge badge-bad">Blocked · {{ m.block_reason|label }}</span> {% endif %}{{ m.body }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% include "dashboard/partials/pager.html" %}
+  {% else %}
+    {% include "dashboard/partials/empty.html" with title="No messages" text="Chats from trips in all six apps appear here." icon="message" clear_url="?" %}
+  {% endif %}
+</section>
+{% endblock %}

@@ -90,7 +90,8 @@ class RideRequestSerializer(serializers.Serializer):
     payment_method = serializers.ChoiceField(choices=PaymentMethodKind.choices,
                                              help_text="cash | wallet | transfer (Paystack, held by Chicano until the trip ends). card: 400 method_not_supported.")
     pricing_mode = serializers.ChoiceField(choices=[("fixed", "Fixed price"), ("negotiated", "Name your price")], required=False, default="fixed")
-    offer_amount = serializers.IntegerField(required=False, allow_null=True, help_text="Name your price (later phase): ignored for now.")
+    offer_amount = serializers.IntegerField(required=False, allow_null=True,
+                                            help_text="Name your price: the customer's offer (kobo), 70%–130% of the fixed fare, ₦50 steps.")
     payment_method_id = serializers.UUIDField(required=False, allow_null=True, help_text="Saved card id when payment_method=card.")
     pickup_address = serializers.CharField(max_length=255)
     dropoff_address = serializers.CharField(max_length=255)
@@ -139,7 +140,7 @@ class RideSerializer(serializers.ModelSerializer):
     haul = serializers.SerializerMethodField(help_text="Chicano Haulage: the load (or passengers). Null for cars and bikes.")
     share_url = serializers.SerializerMethodField()
     my_rating = serializers.SerializerMethodField()
-    agreed_amount = serializers.SerializerMethodField(help_text="Name your price (later phase): always null for now.")
+    agreed_amount = serializers.IntegerField(read_only=True, help_text="Name your price: the agreed price (kobo), else null.")
     escrow_status = serializers.SerializerMethodField(help_text="Transfer trips: awaiting_payment | funded | expired | rejected | refunded | released | cancelled.")
     identity_revealed = serializers.SerializerMethodField(help_text="False only on Name your price trips before both sides agree.")
 
@@ -154,9 +155,6 @@ class RideSerializer(serializers.ModelSerializer):
                   "is_delivery", "package", "haul", "cancellation_fee_if_cancelled_now", "share_url", "my_rating",
                   "requested_at", "accepted_at", "arrived_at", "started_at", "completed_at", "cancelled_at", "cancelled_by", "cancel_reason"]
 
-    def get_agreed_amount(self, obj) -> int | None:
-        return None
-
     def get_escrow_status(self, obj) -> str | None:
         if obj.payment_method != "transfer":
             return None
@@ -164,7 +162,14 @@ class RideSerializer(serializers.ModelSerializer):
         return escrow.status if escrow else None
 
     def get_identity_revealed(self, obj) -> bool:
-        return True
+        return obj.pricing_mode != "negotiated" or obj.identity_revealed_at is not None
+
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        if not data.get("identity_revealed", True):
+            # Name your price before the deal is complete (or before a transfer arrives): nobody is named.
+            data.update(provider=None, vehicle=None, provider_location=None, eta_to_pickup_seconds=None)
+        return data
 
     def get_provider_location(self, obj) -> dict | None:
         p = obj.provider
@@ -266,6 +271,7 @@ class OfferSerializer(serializers.ModelSerializer):
     estimated_fare_amount = serializers.IntegerField(source="ride.total_amount", help_text="What the customer pays (kobo).")
     payment_method = serializers.CharField(source="ride.payment_method")
     pricing_mode = serializers.CharField(source="ride.pricing_mode")
+    negotiation = serializers.SerializerMethodField(help_text="Name your price: {customer_offer_amount, counter_min_amount, counter_max_amount}.")
     stops_count = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     package = serializers.SerializerMethodField(help_text="Bike deliveries: what to collect and who receives it. Null for cars.")
@@ -276,7 +282,7 @@ class OfferSerializer(serializers.ModelSerializer):
         fields = ["id", "ride", "status", "is_manual", "expires_at", "seconds_left", "service", "ride_type_name",
                   "distance_to_pickup_m", "eta_to_pickup_s", "pickup_address", "pickup_note", "pickup_lat", "pickup_lng",
                   "dropoff_address", "trip_distance_m", "trip_duration_s", "estimated_fare_amount", "payment_method",
-                  "pricing_mode", "stops_count", "customer", "package", "haul"]
+                  "pricing_mode", "negotiation", "stops_count", "customer", "package", "haul"]
 
     @extend_schema_field(PackageSerializer(allow_null=True))
     def get_package(self, obj):
@@ -293,7 +299,15 @@ class OfferSerializer(serializers.ModelSerializer):
         return obj.ride.stops.count()
 
     def get_customer(self, obj) -> CustomerPublicSerializer:
+        if obj.ride.pricing_mode == "negotiated":
+            # Name your price: no customer name until a price is agreed (stops deals moving off the app).
+            c = _customer_public(obj.ride.customer)
+            return {**c, "first_name": "Customer"}
         return _customer_public(obj.ride.customer)
+
+    def get_negotiation(self, obj) -> dict | None:
+        from .negotiation import offer_terms
+        return offer_terms(obj.ride)
 
 
 class ProviderTripSerializer(serializers.ModelSerializer):
@@ -306,10 +320,11 @@ class ProviderTripSerializer(serializers.ModelSerializer):
     is_delivery = serializers.SerializerMethodField()
     package = serializers.SerializerMethodField(help_text="Bike deliveries: what to collect and who receives it. Null for cars.")
     haul = serializers.SerializerMethodField(help_text="Chicano Haulage: the load (or passengers). Null for cars and bikes.")
+    provider_amount = serializers.SerializerMethodField(help_text="The driver's/rider's share after Chicano's commission (kobo).")
 
     class Meta:
         model = Ride
-        fields = ["id", "service", "status", "ride_type_name", "pickup_lat", "pickup_lng", "pickup_address", "pickup_note",
+        fields = ["id", "service", "status", "ride_type_name", "pricing_mode", "agreed_amount", "provider_amount", "pickup_lat", "pickup_lng", "pickup_address", "pickup_note",
                   "dropoff_lat", "dropoff_lng", "dropoff_address", "stops", "distance_m", "duration_s",
                   "gross_amount", "discount_amount", "wait_charge_amount", "total_amount", "tip_amount", "commission_amount",
                   "payment_method", "payment_status", "cash_due_amount", "cash_collected_at", "customer",
@@ -319,6 +334,10 @@ class ProviderTripSerializer(serializers.ModelSerializer):
 
     def get_customer(self, obj) -> CustomerPublicSerializer:
         return _customer_public(obj.customer)
+
+    def get_provider_amount(self, obj) -> int:
+        from apps.payments.services import commission_on
+        return obj.total_amount - commission_on(obj.total_amount)
 
     def get_helmet_required(self, obj) -> bool:
         return False

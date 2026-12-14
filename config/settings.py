@@ -218,6 +218,8 @@ REST_FRAMEWORK = {
         "webchat_send": os.environ.get("WEBCHAT_SEND_RATE", "30/min"),
         "webchat_poll": os.environ.get("WEBCHAT_POLL_RATE", "40/min"),
         "calls": "12/min",
+        "negotiation": "20/min",
+        "trip_messages": "30/min",
     },
     # Behind a proxy (Render: 1) rate limits must use the real client IP, not a spoofable
     # X-Forwarded-For header, or the 5-per-minute OTP limit can be bypassed.
@@ -361,6 +363,15 @@ CALL_RECORDING_ENABLED = os.environ.get("CALL_RECORDING_ENABLED", "true").lower(
 CALL_RECORDING_RETENTION_DAYS = int(os.environ.get("CALL_RECORDING_RETENTION_DAYS", "180"))
 # Customer and driver can still call each other this long after the trip (lost items).
 CALL_AFTER_TRIP_MINUTES = int(os.environ.get("CALL_AFTER_TRIP_MINUTES", "30"))
+
+# --------------------------------------------------------------------------- Name your price (open negotiation)
+# On by default; offers 70%–130% of the fixed fare (apps/payments/constants.py), in ₦50 steps.
+NEGOTIATION_ENABLED = os.environ.get("NEGOTIATION_ENABLED", "true").lower() == "true"
+NEGOTIATION_WINDOW_SECONDS = int(os.environ.get("NEGOTIATION_WINDOW_SECONDS", "180"))   # the whole request
+NEGOTIATION_OFFER_SECONDS = int(os.environ.get("NEGOTIATION_OFFER_SECONDS", "45"))      # each driver's time to answer
+NEGOTIATION_COUNTER_SECONDS = int(os.environ.get("NEGOTIATION_COUNTER_SECONDS", "90"))  # customer's time to agree a counter
+NEGOTIATION_FANOUT = int(os.environ.get("NEGOTIATION_FANOUT", "5"))                     # drivers asked at the same time
+NEGOTIATION_MAX_ROUNDS = 3                                                               # the customer's offers in all
 DISPATCH_MAX_OFFERS = int(os.environ.get("DISPATCH_MAX_OFFERS", "3"))
 PROVIDER_LOCATION_FRESH_SECONDS = 120
 FARE_QUOTE_TTL_SECONDS = 600

@@ -30,6 +30,8 @@ NAV = [
         ("dispatch", "dashboard:dispatch", "", "Dispatch", "radar", "dispatch", "dispatch"),
         ("support", "dashboard:support", "", "Support", "headset", "support", "support"),
         ("chat", "dashboard:chat", "", "Live chat", "message", "support", "chat"),
+        ("negotiations", "dashboard:negotiations", "", "Negotiations", "tag", "support", "negotiations"),
+        ("trip_chats", "dashboard:trip_chats", "", "Trip chats", "inbox", "support", "trip_chats"),
         ("calls", "dashboard:calls", "", "Calls", "phone", "support", None),
     ]),
     ("Money & growth", [
@@ -52,7 +54,7 @@ ACTIVE_FOR = {
     "documents": "documents", "document_review": "documents",
     "trips": "trips", "trip_detail": "trips",
     "dispatch": "dispatch", "dispatch_assign": "dispatch",
-    "chat": "chat", "chat_thread": "chat", "calls": "calls",
+    "chat": "chat", "chat_thread": "chat", "calls": "calls", "negotiations": "negotiations", "trip_chats": "trip_chats",
     "support": "support", "ticket_detail": "support", "lost_items": "support", "broadcasts": "support",
     "payments": "payments", "payouts": "payouts",
     "promotions": "promotions", "promo_new": "promotions", "promo_edit": "promotions",
@@ -77,6 +79,11 @@ def _counts(user) -> dict:
         out["support"] = SupportTicket.objects.exclude(status__in=["resolved", "closed"]).count()
         from apps.support.models import WebChat
         out["chat"] = WebChat.objects.filter(status="open", staff_unread__gt=0).count()   # website chats waiting for a reply
+        from apps.rides.models import Negotiation, RideEvent
+        out["negotiations"] = Negotiation.objects.filter(status="open").count()           # Name your price requests open now
+        from datetime import timedelta
+        from django.utils import timezone
+        out["trip_chats"] = RideEvent.objects.filter(event="chat_flagged", created_at__gte=timezone.now() - timedelta(days=1)).count()
     return out
 
 

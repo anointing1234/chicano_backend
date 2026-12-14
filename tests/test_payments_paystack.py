@@ -100,7 +100,7 @@ def test_commission_is_fixed_at_15_percent(demo):
 def test_capabilities(demo, client_for, user_by_phone):
     caps = client_for(user_by_phone("+2348030000001")).get("/api/v1/payments/capabilities/").json()
     assert caps["transfer"] and caps["wallet_funding"] and caps["bank_account_verification"]
-    assert caps["commission_percent"] == 15 and caps["negotiation"] is False and caps["debt_repayment_data"] is False
+    assert caps["commission_percent"] == 15 and caps["negotiation"] is True and caps["debt_repayment_data"] is False
 
 
 def test_transfer_trip_end_to_end(demo, client_for, user_by_phone):
@@ -268,7 +268,7 @@ def test_card_is_retired(demo, client_for, user_by_phone):
     assert customer.post("/api/v1/wallet/payment-methods/", {}, format="json").status_code == 410
     r = customer.post("/api/v1/rides/", {"quote_id": quote["quote_id"], "payment_method": "cash", "pricing_mode": "negotiated",
                                          "pickup_address": "A", "dropoff_address": "B"}, format="json")
-    assert r.json()["error"]["code"] == "negotiation_unavailable"
+    assert r.json()["error"]["code"] == "offer_required"          # Name your price is on now; it needs an offer
 
 
 def test_transfer_off_without_paystack(demo, client_for, user_by_phone, settings):

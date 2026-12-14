@@ -28,7 +28,9 @@ from .models import (ACTIVE_STATUSES, PROVIDER_BUSY_STATUSES, CancelledBy, Offer
 
 # from-status -> allowed to-statuses
 TRANSITIONS = {
-    RideStatus.AWAITING_PAYMENT: {RideStatus.SEARCHING, RideStatus.SCHEDULED, RideStatus.CANCELLED},   # transfer trips: dispatch only after the money arrives
+    RideStatus.NEGOTIATING: {RideStatus.ACCEPTED, RideStatus.AWAITING_PAYMENT, RideStatus.CANCELLED, RideStatus.NO_PROVIDER},  # Name your price
+    # transfer trips: dispatch only after the money arrives (Name your price: the agreed driver gets the trip then)
+    RideStatus.AWAITING_PAYMENT: {RideStatus.SEARCHING, RideStatus.SCHEDULED, RideStatus.CANCELLED, RideStatus.ACCEPTED},
     RideStatus.SCHEDULED: {RideStatus.SEARCHING, RideStatus.CANCELLED},
     RideStatus.SEARCHING: {RideStatus.ACCEPTED, RideStatus.CANCELLED, RideStatus.NO_PROVIDER},
     RideStatus.ACCEPTED: {RideStatus.ARRIVED, RideStatus.CANCELLED, RideStatus.SEARCHING},   # SEARCHING = provider dropped it
@@ -67,7 +69,8 @@ def _provider_notify(ride, title, body):
 @transaction.atomic
 def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_address: str, dropoff_address: str,
                  pickup_note: str = "", stop_addresses: list[str] | None = None, scheduled_for=None,
-                 package: dict | None = None, haul: dict | None = None) -> Ride:
+                 package: dict | None = None, haul: dict | None = None, pricing_mode: str = "fixed",
+                 offer_amount: int | None = None) -> Ride:
     """
     Book at the locked quote price. Starts dispatch immediately (or at scheduled time).
     Bike (dispatch) bookings need the package and recipient: `package`, or an older app's note (see rides/delivery.py).
@@ -88,6 +91,10 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
         package_fields = haul_from_request(haul, quote.ride_type, quote.helpers_count)
     if Ride.objects.filter(customer=customer, status__in=ACTIVE_STATUSES).exists():
         raise Conflict("active_ride_exists", "You already have a ride in progress.")
+    negotiated = pricing_mode == "negotiated"
+    if negotiated:
+        from .negotiation import validate_request
+        offer_amount = validate_request(quote, payment_method, offer_amount, scheduled_for)
     if payment_method == "card":
         raise ApiError("method_not_supported", "Card payments are no longer available. Pay with cash, bank transfer or your wallet.",
                        details={"payment_method": ["Use cash, transfer or wallet."]})
@@ -104,7 +111,9 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
             raise ApiError("insufficient_wallet", "Your wallet balance is too low for this ride.", status_code=402,
                            details={"balance_amount": balance, "required_amount": quote.total_amount})
 
-    if payment_method == "transfer":
+    if negotiated:
+        first_status = RideStatus.NEGOTIATING          # drivers/riders answer the customer's price first
+    elif payment_method == "transfer":
         first_status = RideStatus.AWAITING_PAYMENT     # nobody is dispatched before the money is in escrow
     else:
         first_status = RideStatus.SCHEDULED if scheduled_for else RideStatus.SEARCHING
@@ -115,7 +124,7 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
         dropoff_lat=quote.dropoff_lat, dropoff_lng=quote.dropoff_lng, dropoff_address=dropoff_address,
         scheduled_for=scheduled_for, distance_m=quote.distance_m, duration_s=quote.duration_s,
         gross_amount=quote.gross_amount, discount_amount=quote.discount_amount, total_amount=quote.total_amount,
-        payment_method=payment_method, card=card, **package_fields,
+        payment_method=payment_method, card=card, pricing_mode="negotiated" if negotiated else "fixed", **package_fields,
     )
     for i, stop in enumerate(quote.stops or []):
         address = (stop_addresses or [])[i] if stop_addresses and i < len(stop_addresses) else stop.get("address", f"Stop {i + 1}")
@@ -124,6 +133,9 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
     quote.save(update_fields=["used_at", "updated_at"])
     RideEvent.objects.create(ride=ride, event="requested", actor=customer,
                              data={"quote_id": str(quote.id), "total_amount": quote.total_amount, "payment_method": payment_method})
+    if ride.status == RideStatus.NEGOTIATING:
+        from .negotiation import open_for
+        open_for(ride, offer_amount)
     if ride.status == RideStatus.AWAITING_PAYMENT:
         from apps.payments.psp import create_escrow
         create_escrow(ride)        # Paystack one-time account; if Paystack fails, the whole booking is undone
@@ -136,6 +148,9 @@ def request_ride(customer, *, quote_id, payment_method: str, card=None, pickup_a
 def start_after_payment(ride: Ride) -> Ride:
     """Transfer trip: the money is in escrow (Paystack webhook, re-queried). Now find a driver/rider."""
     ride = Ride.objects.select_for_update().get(pk=ride.pk)
+    if ride.pricing_mode == "negotiated" and ride.provider_id:
+        from .negotiation import reveal_after_payment
+        return reveal_after_payment(ride)      # Name your price: the agreed driver/rider gets the trip now
     if ride.scheduled_for and ride.scheduled_for > timezone.now() + timedelta(minutes=dispatch.scheduled_lead_minutes(ride)):
         # Haulage booked ahead and paid by transfer: keep the money in escrow and dispatch at the scheduled time.
         _transition(ride, RideStatus.SCHEDULED, None, "payment_received")
@@ -162,6 +177,8 @@ def cancel_unpaid_transfer_ride(ride: Ride, reason: str) -> Ride:
     ride.cancelled_at, ride.cancelled_by, ride.cancel_reason = timezone.now(), CancelledBy.SYSTEM, reason
     ride.save()
     _customer_notify(ride, f"{_job(ride).capitalize()} cancelled", "We didn't receive your transfer in time. If you sent it, it will come back to you.")
+    from .negotiation import release_unpaid
+    release_unpaid(ride)
     return ride
 
 
@@ -192,6 +209,9 @@ def cancel_by_customer(ride: Ride, reason: str = "") -> Ride:
     ride.needs_manual_dispatch = False
     ride.save()
     RideOffer.objects.filter(ride=ride, status=OfferStatus.SENT).update(status=OfferStatus.WITHDRAWN)
+    if ride.pricing_mode == "negotiated":
+        from .negotiation import close_cancelled
+        close_cancelled(ride)
     if fee:
         from apps.payments.services import charge_cancellation_fee
         charge_cancellation_fee(ride)

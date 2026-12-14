@@ -13,5 +13,8 @@ urlpatterns = [
     path("<uuid:pk>/tip/", v.TipView.as_view(), name="ride-tip"),
     path("<uuid:pk>/retry-payment/", v.RetryPaymentView.as_view(), name="ride-retry-payment"),
     path("<uuid:pk>/escrow/", v.RideEscrowView.as_view(), name="ride-escrow"),
+    path("<uuid:pk>/negotiation/", v.NegotiationView.as_view(), name="ride-negotiation"),
+    path("<uuid:pk>/negotiation/confirm/", v.NegotiationConfirmView.as_view(), name="ride-negotiation-confirm"),
+    path("<uuid:pk>/messages/", v.RideMessagesView.as_view(), name="ride-messages"),
     path("<uuid:pk>/sos/", v.RideSOSView.as_view(), name="ride-sos"),
 ]

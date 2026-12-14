@@ -83,7 +83,7 @@ def minutes(seconds):
 #   bad = red · dark = ink (on trip, banned) · neutral = cream
 TONE = {
     "active": "good", "approved": "good", "completed": "good", "paid": "good", "succeeded": "good", "live": "good",
-    "resolved": "good", "online": "good", "done": "good", "verified": "good",
+    "resolved": "good", "online": "good", "done": "good", "verified": "good", "agreed": "good", "negotiating": "warn",
     "searching": "warn",
     "pending": "amber", "under_review": "amber", "documents_pending": "amber", "applied": "amber", "in_review": "amber",
     "partially_refunded": "amber", "open": "amber", "high": "amber", "on_hold": "amber", "review": "amber", "normal": "neutral",

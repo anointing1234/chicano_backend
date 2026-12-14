@@ -32,7 +32,7 @@ from apps.support.serializers import SOSAlertSerializer, SOSRequestSerializer
 from apps.support.services import raise_sos
 
 from . import dispatch, services
-from .models import PROVIDER_BUSY_STATUSES, OfferStatus, RatingDirection, Ride, RideOffer
+from .models import PROVIDER_BUSY_STATUSES, OfferStatus, RatingDirection, Ride, RideOffer, tied_up_provider_ids
 from .serializers import CancelSerializer, OfferSerializer, ProviderTripSerializer, RateSerializer, RatingSerializer
 
 
@@ -76,9 +76,13 @@ class OfferActionView(APIView):
     def post(self, request, pk):
         offer = get_object_or_404(RideOffer, pk=pk, provider=request.user.provider_profile)
         if self.offer_action == "accept":
-            if Ride.objects.filter(provider=offer.provider, status__in=PROVIDER_BUSY_STATUSES).exists():
+            if offer.provider_id in set(tied_up_provider_ids()):
                 raise Conflict("already_on_trip", "Finish your current trip first.")
-            ride = services.accept_offer(offer)
+            if offer.ride.pricing_mode == "negotiated":
+                from .negotiation import provider_accepts
+                ride = provider_accepts(offer)      # the customer's own price: a deal at once
+            else:
+                ride = services.accept_offer(offer)
             return _trip_response(request, ride)
         services.decline_offer(offer)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -194,3 +198,70 @@ class ProviderSOSView(APIView):
         ride = Ride.objects.filter(provider=request.user.provider_profile, status__in=PROVIDER_BUSY_STATUSES).first()
         alert = raise_sos(request.user, ride, data.validated_data.get("lat"), data.validated_data.get("lng"))
         return Response(SOSAlertSerializer(alert).data, status=status.HTTP_201_CREATED)
+
+
+class OfferDetailView(APIView):
+    """GET /api/v1/provider/offers/{id}/ — the app polls this after countering (status countered → accepted | rejected | expired)."""
+    permission_classes = [IsApprovedProvider]
+
+    @extend_schema(tags=["Provider trips"], summary="One request (after a counter)", responses={200: OfferSerializer, **errors(401, 403, 404)})
+    def get(self, request, pk):
+        dispatch.tick()
+        offer = get_object_or_404(RideOffer.objects.select_related("ride__ride_type", "ride__customer"), pk=pk,
+                                  provider=request.user.provider_profile)
+        data = OfferSerializer(offer).data
+        ride = offer.ride
+        if offer.status == OfferStatus.ACCEPTED and ride.status == "awaiting_payment":
+            from apps.payments.psp import current_escrow
+            escrow = current_escrow(ride)
+            data["waiting_for_payment"] = True
+            data["payment_due_at"] = escrow.expires_at.isoformat() if escrow else None
+        if offer.status == OfferStatus.ACCEPTED and ride.status == "cancelled":
+            data["status"] = "cancelled"
+        return Response(data)
+
+
+class CounterOfferView(APIView):
+    permission_classes = [IsApprovedProvider]
+    throttle_scope = "negotiation"
+
+    @extend_schema(tags=["Provider trips"], summary="Name your price: counter the customer's price",
+                   description=("**POST /api/v1/provider/offers/{id}/counter/** `{amount}` + Idempotency-Key. Between the customer's "
+                                "offer and the ceiling (`negotiation.counter_min_amount`…`counter_max_amount`), ₦50 steps. Returns "
+                                "`{status: countered, amount, expires_at}`: the customer has until then to agree; poll "
+                                "GET /provider/trips/current/ (the trip appears) and GET /provider/offers/{id}/.\n\n"
+                                "409 `offer_expired`, `debt_limit_reached`; 400 `offer_out_of_range`."),
+                   responses={200: None, **errors(400, 401, 403, 404, 409)})
+    @idempotent
+    def post(self, request, pk):
+        from .negotiation import provider_counters
+        offer = get_object_or_404(RideOffer.objects.select_related("ride"), pk=pk, provider=request.user.provider_profile)
+        if offer.ride.pricing_mode != "negotiated":
+            raise Conflict("not_negotiable", "This trip has a fixed price.")
+        try:
+            amount = int(request.data.get("amount"))
+        except (TypeError, ValueError):
+            from apps.core.exceptions import ApiError
+            raise ApiError("amount_required", "Choose your price.")
+        answer = provider_counters(offer, amount)
+        return Response({"status": "countered" if answer.kind == "counter" else "agreed", "amount": answer.amount,
+                         "expires_at": answer.expires_at.isoformat()})
+
+
+class TripMessagesView(APIView):
+    """In-app chat with the customer (see apps/rides/chat.py)."""
+    permission_classes = [IsApprovedProvider]
+    throttle_scope = "trip_messages"
+
+    @extend_schema(tags=["Provider trips"], summary="Chat with the customer", responses={200: None, **errors(401, 403, 404, 409)})
+    def get(self, request, pk):
+        from .chat import chat_open, listing, unread_count
+        ride = _my_trip(request, pk)
+        if request.query_params.get("peek"):      # badge on the Message button: count only, nothing marked read
+            return Response({"unread": unread_count(ride, request.user), "open": chat_open(ride)})
+        return Response(listing(ride, request.user, request.query_params.get("after")))
+
+    def post(self, request, pk):
+        from .chat import message_json, send
+        m = send(_my_trip(request, pk), request.user, request.data.get("body", ""), request.data.get("client_id", ""))
+        return Response({"message": message_json(m, request.user)}, status=status.HTTP_201_CREATED)

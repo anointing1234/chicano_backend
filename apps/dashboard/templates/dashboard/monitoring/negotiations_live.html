@@ -1,0 +1,15 @@
+{% load dashboard_tags %}
+{# Open Name-your-price requests (refreshes every 5 s). #}
+{% if live %}
+<div class="neg-live">
+{% for n in live %}
+  <a class="neg-card" href="{% url 'dashboard:trip_detail' n.ride_id %}">
+    <div class="neg-top">{% service_tag n.ride.service %}<span class="mono small">{{ n.ride|trip_ref }}</span><span class="neg-timer" data-tip="Request closes">{% icon "clock" 13 %}{{ n.expires_at|timeuntil:now }}</span></div>
+    <div class="neg-amounts"><div><span class="lbl">Offer</span><strong>{{ n.customer_offer_amount|naira }}</strong></div><div><span class="lbl">Fixed</span><span>{{ n.fixed_amount|naira }}</span></div></div>
+    <div class="neg-foot"><span>{{ n.ride.customer.full_name }}</span><span>{{ n.providers_asked }} asked · {{ n.answers }} answer{{ n.answers|pluralize }}</span></div>
+  </a>
+{% endfor %}
+</div>
+{% else %}
+<p class="muted small neg-none">{% icon "check" 15 %} No open requests right now. New ones appear here within seconds.</p>
+{% endif %}

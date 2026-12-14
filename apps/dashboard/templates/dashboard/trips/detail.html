@@ -41,6 +41,34 @@
   </div>
 
   <div class="stack">
+    {% if negotiation %}
+    <section class="card" aria-labelledby="neg-h">
+      <div class="card-head"><div><h2 id="neg-h">Name your price</h2><p>{{ negotiation.providers_asked }} asked · {{ neg_answers|length }} answered{% if negotiation.rounds_used > 1 %} · offer changed {{ negotiation.rounds_used|add:"-1" }}×{% endif %}</p></div>{% badge negotiation.status negotiation.get_status_display %}</div>
+      <table class="money">
+        <tr><td>Fixed fare</td><td>{{ negotiation.fixed_amount|naira }}</td></tr>
+        <tr><td>Customer's first offer</td><td>{{ negotiation.first_offer_amount|naira }}</td></tr>
+        {% if negotiation.rounds_used > 1 %}<tr><td>Customer's last offer</td><td>{{ negotiation.customer_offer_amount|naira }}</td></tr>{% endif %}
+        <tr><td><strong>Agreed</strong></td><td><strong>{% if negotiation.agreed_amount %}{{ negotiation.agreed_amount|naira }}{% else %}—{% endif %}</strong></td></tr>
+      </table>
+      {% if neg_answers %}
+      <ul class="neg-answers">
+        {% for a in neg_answers %}<li class="{% if a.status == 'agreed' %}win{% endif %}"><span>{{ a.provider.user.full_name }}</span><span class="muted small">{% if a.kind == "accept" %}accepted the price{% else %}countered{% endif %} · {{ a.created_at|time:"H:i:s" }}</span><strong>{{ a.amount|naira }}</strong>{% badge a.status a.get_status_display %}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      <p class="small muted" style="margin:10px 0 0">Names were hidden from both sides until {% if ride.identity_revealed_at %}{{ ride.identity_revealed_at|time:"H:i" }}{% else %}a price is agreed{% if ride.payment_method == "transfer" %} and paid{% endif %}{% endif %}.</p>
+    </section>
+    {% endif %}
+    {% if chat %}
+    <section class="card" aria-labelledby="chat-h">
+      <div class="card-head"><div><h2 id="chat-h">Chat on this trip</h2><p>In-app messages · red = blocked, never delivered</p></div><a class="btn btn-ghost btn-sm" href="{% url 'dashboard:trip_chats' %}?q={{ ride.pk|stringformat:'s'|slice:':8' }}">All chats</a></div>
+      <div class="trip-chat">
+        {% for m in chat %}<div class="tc {% if m.sender_role == 'customer' %}cust{% else %}prov{% endif %}{% if m.blocked %} blocked{% endif %}">
+          <div class="tc-b">{{ m.body }}</div>
+          <div class="tc-m">{% if m.sender_role == "customer" %}Customer{% elif ride.service == "bike" %}Rider{% else %}Driver{% endif %} · {{ m.created_at|time:"H:i" }}{% if m.blocked %} · blocked: {{ m.block_reason|label|lower }}{% elif m.read_at %} · read{% endif %}</div>
+        </div>{% endfor %}
+      </div>
+    </section>
+    {% endif %}
     {% if calls %}
     <section class="card" aria-labelledby="calls-h">
       <div class="card-head"><div><h2 id="calls-h">Calls on this trip</h2><p>In-app calls, recorded for quality and safety</p></div><a class="btn btn-ghost btn-sm" href="{% url 'dashboard:calls' %}?q={{ ride.pk|stringformat:'s'|slice:':8' }}">All calls</a></div>

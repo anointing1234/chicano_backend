@@ -61,7 +61,7 @@ def capabilities() -> dict:
     return {
         "provider": "paystack" if on else None,
         "transfer": on,
-        "negotiation": False,                      # Name your price: later phase (spec section 10, phase 2)
+        "negotiation": settings.NEGOTIATION_ENABLED,   # Name your price (apps/rides/negotiation.py)
         "wallet_funding": on,
         "commission_percent": COMMISSION_PERCENT,
         "negotiation_min_percent": NEGOTIATION_MIN_PERCENT,

@@ -122,12 +122,11 @@ class RideListCreateView(generics.ListAPIView):
         data = RideRequestSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
-        if v.get("pricing_mode") == "negotiated":
-            raise ApiError("negotiation_unavailable", "Name your price isn't available yet. Book at the fixed price.")
         ride = services.request_ride(request.user, quote_id=v["quote_id"], payment_method=v["payment_method"], card=None,
                                      pickup_address=v["pickup_address"], dropoff_address=v["dropoff_address"],
                                      pickup_note=v.get("pickup_note", ""), stop_addresses=v.get("stop_addresses"),
-                                     scheduled_for=v.get("scheduled_for"), package=v.get("package"), haul=v.get("haul"))
+                                     scheduled_for=v.get("scheduled_for"), package=v.get("package"), haul=v.get("haul"),
+                                     pricing_mode=v.get("pricing_mode", "fixed"), offer_amount=v.get("offer_amount"))
         return Response(RideSerializer(ride, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
@@ -264,3 +263,80 @@ class RideSOSView(APIView):
         data.is_valid(raise_exception=True)
         alert = raise_sos(request.user, _my_ride(request, pk), data.validated_data.get("lat"), data.validated_data.get("lng"))
         return Response(SOSAlertSerializer(alert).data, status=status.HTTP_201_CREATED)
+
+
+class NegotiationView(APIView):
+    """Name your price: the customer's view of the request (poll every 3 s) and changing the offer."""
+    permission_classes = [IsCustomer]
+
+    @extend_schema(tags=["Booking"], summary="Name your price: offers so far",
+                   description=("**GET /api/v1/rides/{id}/negotiation/** · Bearer (customer). Poll every 3 s while `status` is open. "
+                                "`offers` are anonymous counters: amount, ETA, rating, trips, vehicle class (no name/photo/phone/plate). "
+                                "A driver/rider who accepts your price is a deal straight away: `status` becomes agreed.\n\n"
+                                "**POST** `{offer_amount}` changes your offer (max 3 offers in all; same 70%–130% range)."),
+                   responses={200: None, **errors(401, 403, 404, 409)})
+    def get(self, request, pk):
+        from .negotiation import customer_view
+        dispatch.tick()
+        ride = _my_ride(request, pk)
+        neg = getattr(ride, "negotiation", None)
+        if not neg:
+            raise ApiError("no_negotiation", "This ride has a fixed price.", status_code=404)
+        neg.refresh_from_db()
+        return Response(customer_view(neg))
+
+    @idempotent
+    def post(self, request, pk):
+        from .negotiation import customer_raises, customer_view
+        ride = _my_ride(request, pk)
+        if not getattr(ride, "negotiation", None):
+            raise ApiError("no_negotiation", "This ride has a fixed price.", status_code=404)
+        try:
+            amount = int(request.data.get("offer_amount"))
+        except (TypeError, ValueError):
+            raise ApiError("offer_required", "Choose the price you want to offer.")
+        return Response(customer_view(customer_raises(ride, amount)))
+
+
+class NegotiationConfirmView(APIView):
+    permission_classes = [IsCustomer]
+
+    @extend_schema(tags=["Booking"], summary="Name your price: agree a driver's/rider's price",
+                   description=("**POST /api/v1/rides/{id}/negotiation/confirm/** `{offer_id}` + Idempotency-Key. Locks the price. "
+                                "Returns the ride: `accepted` (cash: driver named and on the way) or `awaiting_payment` "
+                                "(transfer the exact agreed amount; the driver is named once it arrives).\n\n"
+                                "409 `offer_expired` / `offer_withdrawn`: pick another offer."),
+                   responses={200: RideSerializer, **errors(401, 403, 404, 409)})
+    @idempotent
+    def post(self, request, pk):
+        from .negotiation import customer_confirms
+        ride = _my_ride(request, pk)
+        if not getattr(ride, "negotiation", None):
+            raise ApiError("no_negotiation", "This ride has a fixed price.", status_code=404)
+        ride = customer_confirms(ride, request.data.get("offer_id"))
+        ride.refresh_from_db()
+        return Response(RideSerializer(ride, context={"request": request}).data)
+
+
+class RideMessagesView(APIView):
+    """In-app chat with the driver/rider (see apps/rides/chat.py)."""
+    permission_classes = [IsCustomer]
+    throttle_scope = "trip_messages"
+
+    @extend_schema(tags=["Booking"], summary="Chat with your driver/rider",
+                   description=("**GET /api/v1/rides/{id}/messages/?after=<message id>** · poll every 4 s while the chat is open; "
+                                "also returns `open` (can you write now) and `unread` is cleared.\n\n**POST** `{body, client_id}`. "
+                                "Phone numbers, account numbers, emails, links and off-app deals are blocked: the message comes back with "
+                                "`blocked: true` and `blocked_reason`, and the other side never sees it."),
+                   responses={200: None, **errors(401, 403, 404, 409)})
+    def get(self, request, pk):
+        from .chat import chat_open, listing, unread_count
+        ride = _my_ride(request, pk)
+        if request.query_params.get("peek"):      # badge on the Message button: count only, nothing marked read
+            return Response({"unread": unread_count(ride, request.user), "open": chat_open(ride)})
+        return Response(listing(ride, request.user, request.query_params.get("after")))
+
+    def post(self, request, pk):
+        from .chat import message_json, send
+        m = send(_my_ride(request, pk), request.user, request.data.get("body", ""), request.data.get("client_id", ""))
+        return Response({"message": message_json(m, request.user)}, status=status.HTTP_201_CREATED)
