@@ -123,6 +123,9 @@ def vehicle_action(request, pk, action):
     vehicle = get_object_or_404(Vehicle.objects.select_related("provider__user"), pk=pk)
     if action == "approve":
         form = VehicleApproveForm(request.POST, vehicle=vehicle, prefix=f"v{vehicle.pk}")
+        if not form.fields["ride_types"].choices:
+            messages.error(request, f"There are no active {vehicle.kind} ride types yet. Add one in Settings › Ride types first.")
+            return back(request, "dashboard:provider_detail", pk=vehicle.provider_id)
         codes = form.cleaned_data["ride_types"] if form.is_valid() else []
         run_action(request, lambda: services.approve_vehicle(request, vehicle, codes), "Vehicle approved.")
     else:

@@ -118,8 +118,13 @@
             <form method="post" action="{% url 'dashboard:vehicle_action' v.pk 'approve' %}">{% csrf_token %}
               <div class="dialog-head"><h2 id="veh-approve-{{ v.pk }}-t">Approve {{ v.make }} {{ v.model }} ({{ v.year }})</h2><button type="button" class="dialog-close" data-close aria-label="Close">{% icon "x" 18 %}</button></div>
               <div class="dialog-main"><p>Which {% if v.kind == "haul" %}job types{% else %}ride types{% endif %} may this {% if v.kind == "haul" %}vehicle{% else %}{{ v.kind }}{% endif %} serve? Ride types with a newer minimum year than {{ v.year }} will be refused.</p>
-                <fieldset class="checks" style="border:0;padding:0;margin:0"><legend class="sr-only">Ride types</legend>{{ v.approve_form.ride_types }}</fieldset></div>
-              <div class="dialog-foot"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" type="submit">Approve vehicle</button></div>
+                {% if v.approve_form.fields.ride_types.choices %}
+                <fieldset class="checks" style="border:0;padding:0;margin:0"><legend class="sr-only">Ride types</legend>{{ v.approve_form.ride_types }}</fieldset>
+                {% else %}
+                <div class="alert alert-info" role="alert"><strong>There are no active {{ v.kind }} ride types yet.</strong> Add one in
+                  {% if can.settings_view %}<a href="{% url 'dashboard:settings' %}">Settings › Ride types</a>{% else %}Settings › Ride types (ask a super admin){% endif %}, with its fares, then come back to approve this {{ v.kind }}.</div>
+                {% endif %}</div>
+              <div class="dialog-foot"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" type="submit"{% if not v.approve_form.fields.ride_types.choices %} disabled{% endif %}>Approve vehicle</button></div>
             </form>
           </dialog>
           {% url 'dashboard:vehicle_action' v.pk 'reject' as reject_vehicle_url %}
