@@ -12,10 +12,14 @@ if url.startswith("postgres"):
         try:
             psycopg.connect(url.replace("postgres://", "postgresql://", 1)).close()
             break
-        except Exception:
+        except Exception as exc:
+            # Show WHY it fails (wrong host, bad password, DB suspended or expired...), not just a silent wait.
+            if i % 5 == 0:
+                host = url.split("@")[-1].split("/")[0] if "@" in url else "?"
+                print(f"Database not reachable yet (try {i + 1}/60, host {host}): {type(exc).__name__}: {str(exc).strip()[:300]}", flush=True)
             time.sleep(1)
     else:
-        raise SystemExit("Database never became available")
+        raise SystemExit("Database never became available. Check DATABASE_URL and that the Postgres instance is running.")
 PY
 
 # Migration files ship in apps/*/migrations/. Create new ones yourself with
